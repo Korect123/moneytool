@@ -1267,7 +1267,7 @@ select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/
 .settings-grid{grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr))}
 .set-card,.chart-card,.ov-panel,.acc-manage-name{min-width:0}
 @media(max-width:1199px){.add-layout{grid-template-columns:minmax(0,1fr)}.add-right{display:flex;position:static}}
-@media(hover:hover){.record-item .r-actions:not(:has(.repaid-btn)){position:absolute;right:12px;bottom:6px}.r-right{align-self:center;margin:0}}
+@media(hover:hover){.record-item .r-actions:not(:has(.repaid-btn)){position:absolute;right:100%;top:50%;transform:translateY(-50%);margin:0 8px 0 0}.r-right{position:relative;align-self:center;margin:0}}
 @media(max-width:960px){.charts-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:768px){
   .hero-top{flex-direction:column;gap:12px}
@@ -2257,11 +2257,13 @@ function deleteAccount(id){
    2026-12-26 补强：
    ④ dataReady：账本还没装进 data 之前（只有空壳），不落盘、不上传，避免空账本盖掉云端和本地备份
    ⑤ rev：每次改动 +1。读 / 写途中又记了账就能看出来：晚到的旧数据不盖新账，没传完的不标成已同步
-   ⑥ syncLock：读和写排队，一次只有一个在路上；syncEpoch：退出后，还在路上的旧请求作废 */
-let dataReady=false,dirty=false,rev=0,syncEpoch=0,syncLock=Promise.resolve(),loadWarned=false;
+   ⑥ cloudAt / dirtyAt：上次见到的云端版本、手上最近一次没传完的改动；重新读取时用来判断手上的账该不该留
+   ⑦ syncLock：读和写排队，一次只有一个在路上；syncEpoch：退出后，还在路上的旧请求作废 */
+let dataReady=false,dirty=false,rev=0,syncEpoch=0,syncLock=Promise.resolve(),loadWarned=false,cloudAt='',dirtyAt='';
 function withSyncLock(fn){const p=syncLock.then(fn);syncLock=p.catch(()=>{});return p}
-/* 每个云端请求最多等 20 秒，免得一个卡死的请求把后面的同步全堵住 */
-function cloudCall(q){const c=new AbortController();let t;return Promise.race([q.abortSignal(c.signal),new Promise((_,no)=>{t=setTimeout(()=>{c.abort();no(new Error('云端请求超时'))},20000)})]).finally(()=>clearTimeout(t))}
+/* 每个云端请求最多等 20 秒，免得一个卡死的请求把后面的同步全堵住；
+   首次加载后面没人排队，等 60 秒，照顾很慢的网络 */
+function cloudCall(q,wait=dataReady?20000:60000){const c=new AbortController();let t;return Promise.race([q.abortSignal(c.signal),new Promise((_,no)=>{t=setTimeout(()=>{c.abort();no(new Error('云端请求超时'))},wait)})]).finally(()=>clearTimeout(t))}
 let cloudLoadOk=false,retryTimer=null,retryDelay=0,warnedFail=false;
 const RETRY_STEPS=[5000,15000,60000];
 function localKey(){return currentUser?'ledger_backup_'+currentUser.id:''}
@@ -2290,10 +2292,12 @@ async function saveToCloud(){
     const rev0=rev;
     setSS('syncing','同步中…');
     try{
-      const{error}=await cloudCall(sb.from('ledger').upsert({user_id:uid,data:JSON.parse(JSON.stringify(data)),updated_at:new Date().toISOString()},{onConflict:'user_id'}));
+      const at=new Date().toISOString();
+      const{error}=await cloudCall(sb.from('ledger').upsert({user_id:uid,data:JSON.parse(JSON.stringify(data)),updated_at:at},{onConflict:'user_id'}));
       if(epoch!==syncEpoch)return;
       if(error)throw error;
       clearTimeout(retryTimer);retryDelay=0;
+      cloudAt=at;
       dirty=rev!==rev0;                          /* 上传途中又记了账 → 还有没传的，等下一次 */
       saveLocal(dirty);
       if(warnedFail){warnedFail=false;showToast('✓ 已同步')}
@@ -2319,20 +2323,28 @@ async function loadFromCloud(){
       const{data:rows,error}=await cloudCall(sb.from('ledger').select('data,updated_at').eq('user_id',uid).single());
       if(epoch!==syncEpoch)return;
       if(error&&error.code!=='PGRST116')throw error;
+      /* 登录失效时会以匿名身份读到 0 行，不能当成空账本 */
+      if(!rows&&!(await sb.auth.getSession()).data.session)throw new Error('登录已失效');
+      if(epoch!==syncEpoch)return;
+      const ms=t=>Date.parse(t||'')||0,rowAt=ms(rows?.updated_at);
+      /* 手上有没传完的账就留着：读的途中又记了、云端还是我上次见到的那版、或我改得更晚。
+         不只看本地备份——存储写满或被禁用时，备份里没有这笔 */
+      const keepMine=dataReady&&(rev!==rev0||(dirty&&(rowAt===ms(cloudAt)||ms(dirtyAt)>rowAt)));
       const local=usableLocal();
-      const editedWhileLoading=dataReady&&rev!==rev0;   /* 读的途中又记了账 → 这份云端数据已经过时，以手上的为准 */
-      const localNewer=!editedWhileLoading&&local&&local.dirty&&(!rows?.updated_at||local.updatedAt>rows.updated_at);
-      if(!editedWhileLoading){
+      const emptyLocal=!local?.data.records.length&&rows?.data?.records?.length>0;   /* 备份 0 笔、云端有账 → 多半是旧版空壳，不采用 */
+      const localNewer=!keepMine&&local&&local.dirty&&!emptyLocal&&(!rows?.updated_at||ms(local.updatedAt)>rowAt);
+      if(!keepMine){
         if(localNewer)data=local.data;              /* 本地有未同步且更新的账 → 用本地并推上去 */
         else if(rows?.data)data=rows.data;
         else if(local)data=local.data;              /* 云端没读到任何行，但本机有账本 → 不能当成空账本 */
       }
       migrateData();
+      cloudAt=rows?.updated_at||'';
       dataReady=true;cloudLoadOk=true;             /* 读成功，解锁写入 */
       clearTimeout(retryTimer);retryDelay=0;loadWarned=false;
       setSS('ok','已同步');
       if(localNewer)showToast('已恢复本地未同步的记录');
-      if(localNewer||editedWhileLoading)debouncedSync();
+      if(localNewer||keepMine)debouncedSync();
       else{dirty=false;saveLocal(false)}
     }catch(e){
       if(epoch!==syncEpoch)return;
@@ -2349,7 +2361,7 @@ async function loadFromCloud(){
 function notReady(){if(dataReady)return false;showToast('账本还没加载好，请稍等再记，刚才的改动没有保存','warn');return true}
 function debouncedSync(){
   if(!dataReady){setTimeout(notReady,0);return}   /* setTimeout：盖过调用方紧接着弹的「已记录」 */
-  rev++;dirty=true;saveLocal(true);clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,800)
+  rev++;dirty=true;dirtyAt=new Date().toISOString();saveLocal(true);clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,800)
 }
 function retryLoad(){if(!cloudLoadOk&&currentUser)loadFromCloud().then(()=>{if(cloudLoadOk){refreshAllUI();renderOverview();renderAddPage();showToast('✓ 已重新连接云端')}})}
 window.addEventListener('online',()=>{if(!cloudLoadOk)retryLoad();else if(warnedFail){clearTimeout(retryTimer);retryDelay=0;saveToCloud()}});
@@ -2403,7 +2415,7 @@ function migrateData(){
 let authMode='login';
 function switchAuthTab(mode){authMode=mode;document.getElementById('authBtn').disabled=false;document.querySelectorAll('.auth-tab').forEach((t,i)=>t.classList.toggle('active',['login','register'][i]===mode));document.getElementById('authBtn').textContent=mode==='login'?'登录':'注册';document.getElementById('authMsg').innerHTML=''}
 async function doAuth(){const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;const btn=document.getElementById('authBtn'),msg=document.getElementById('authMsg');if(!email||!password){msg.className='auth-err';msg.textContent='请填写邮箱和密码';return}if(!sb){showToast('初始化中，请稍候');return}btn.disabled=true;btn.textContent='请稍候…';msg.innerHTML='';try{const res=authMode==='login'?await sb.auth.signInWithPassword({email,password}):await sb.auth.signUp({email,password});if(res.error)throw res.error;if(authMode==='register'&&!res.data.session){msg.className='auth-ok';msg.textContent='注册成功！请查收验证邮件后登录。';btn.disabled=false;btn.textContent='注册'}}catch(e){msg.className='auth-err';msg.textContent=e.message==='Invalid login credentials'?'邮箱或密码错误':e.message;btn.disabled=false;btn.textContent=authMode==='login'?'登录':'注册'}}
-async function doLogout(){await sb.auth.signOut();currentUser=null;cloudLoadOk=false;syncEpoch++;dataReady=dirty=loadWarned=false;syncLock=Promise.resolve();clearTimeout(syncTimer);clearTimeout(retryTimer);retryDelay=0;warnedFail=false;lastShownNums.clear();data={accounts:[],balances:{},records:[],budget:0,recurringBills:[],categoryBudgets:{}};document.getElementById('appWrap').classList.remove('visible');const _bg2=document.getElementById('appBg');if(_bg2)_bg2.style.display='none';document.getElementById('authWrap').style.display='flex';document.getElementById('authEmail').value='';document.getElementById('authPassword').value='';switchAuthTab('login')}
+async function doLogout(){await sb.auth.signOut();currentUser=null;cloudLoadOk=false;syncEpoch++;dataReady=dirty=loadWarned=false;cloudAt=dirtyAt='';syncLock=Promise.resolve();clearTimeout(syncTimer);clearTimeout(retryTimer);retryDelay=0;warnedFail=false;lastShownNums.clear();data={accounts:[],balances:{},records:[],budget:0,recurringBills:[],categoryBudgets:{}};document.getElementById('appWrap').classList.remove('visible');const _bg2=document.getElementById('appBg');if(_bg2)_bg2.style.display='none';document.getElementById('authWrap').style.display='flex';document.getElementById('authEmail').value='';document.getElementById('authPassword').value='';switchAuthTab('login')}
 async function enterApp(user){currentUser=user;document.getElementById('authWrap').style.display='none';document.getElementById('appWrap').classList.add('visible');const _bg=document.getElementById('appBg');if(_bg)_bg.style.display='block';document.getElementById('userEmail').textContent=user.email;setTimeout(()=>{const el=document.getElementById('settingsEmail');if(el)el.textContent=user.email},100);document.getElementById('txDate').value=localDateStr();document.getElementById('moveTxDate').value=localDateStr();activeMonth=localYM();activeYear=new Date().getFullYear();const months=['一','二','三','四','五','六','七','八','九','十','十一','十二'];document.getElementById('monthBadge').textContent=months[new Date().getMonth()]+'月';selectedCat='';await loadFromCloud();await loadFxRates();refreshAllUI();renderOverview();renderAddPage();renderRecurringDue();const aiBox=document.getElementById('aiBox');if(aiBox)aiBox.style.display='block'}
 function initSupabase(){if(typeof supabase!=='undefined'){sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON);sb.auth.onAuthStateChange((event,session)=>{if(session?.user)enterApp(session.user);else{document.getElementById('appWrap').classList.remove('visible');document.getElementById('authWrap').style.display='flex'}})}else{if(!initSupabase._c)initSupabase._c=0;initSupabase._c++;if(initSupabase._c<30)setTimeout(initSupabase,500);else console.warn('Supabase CDN 加载超时')}}
 window.addEventListener('load',initSupabase);
@@ -2519,8 +2531,18 @@ function closeEditModal(e){if(!e||e.target===document.getElementById('editModal'
 window.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key==='Escape'||e.keyCode===229)&&(e.isComposing||e.keyCode===229))e.stopPropagation()},true);
 /* ===== 内嵌计算器 ===== */
 let calcTarget='',calcExprStr='';
-function sanitizeAmt(el){let v=el.value.replace(/[，,]/g,'').replace(/[。．]/g,'.')   /* 逗号是千分位（1,200），不是小数点 */
-  .replace(/[^0-9.]/g,'');const i=v.indexOf('.');if(i!==-1){v=v.slice(0,i+1)+v.slice(i+1).replace(/\./g,'').slice(0,2)}el.value=v}
+/* 逗号两种意思都认：后面正好三位数字是千分位（1,200 → 1200），否则是小数点（12,5 → 12.5）。
+   逐字输入时先当小数点，等打出第三位再改判；el._comma 记着「这个点是逗号变来的」 */
+function sanitizeAmt(el){
+  let v=el.value.replace(/[。．]/g,'.').replace(/，/g,',').replace(/[^0-9.,]/g,'');
+  if(el._comma&&v.slice(0,-1)===el._comma&&/^\d+\.\d{3}$/.test(v)){v=v.replace('.','');el._comma=''}
+  if(/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(v))v=v.replace(/,/g,'');
+  const fromComma=v.split(',').length===2&&!v.includes('.');
+  v=v.replace(/,/g,fromComma?'.':'');
+  const i=v.indexOf('.');if(i!==-1)v=v.slice(0,i+1)+v.slice(i+1).replace(/\./g,'').slice(0,2);
+  el._comma=(fromComma||(el._comma&&v.startsWith(el._comma)))&&i!==-1?v:'';
+  el.value=v;
+}
 function openCalc(targetId){calcTarget=targetId;const cur=document.getElementById(targetId)?.value||'';calcExprStr=(cur&&!isNaN(parseFloat(cur)))?String(parseFloat(cur)):'';renderCalc();document.activeElement?.blur?.();document.getElementById('calcModal').style.display='flex'}
 function closeCalc(e){if(!e||e.target===document.getElementById('calcModal'))document.getElementById('calcModal').style.display='none'}
 function calcEval(expr){if(!expr)return null;const js=expr.replace(/×/g,'*').replace(/÷/g,'/');if(!/^[0-9+\-*/.() ]+$/.test(js))return null;try{const v=Function('"use strict";return ('+js+')')();return(typeof v==='number'&&isFinite(v))?v:null}catch{return null}}
@@ -2834,6 +2856,7 @@ function simulateDeductExpenseFrom(balances,walletId,amt){
 }
 
 function submitAllRecords(){
+  if(notReady())return;
   syncExtraRowsFromDOM();
   extraRows.forEach(r=>r.error='');
 
@@ -2965,6 +2988,7 @@ function submitAllRecords(){
   document.getElementById('noteText').value='';
   selectedCat='';
   renderCatGrid();
+  afterAiFilledSave();
 
   extraRows=[];
   renderExtraRows();
@@ -3228,6 +3252,7 @@ function cleanAiRecord(r) {
     amount: amount > 0 ? amount : '',
     desc: CATS[type].includes(desc) ? desc : '',
     wallet: getAccount(r.wallet) ? r.wallet : '',
+    badWallet: !!r.wallet && !getAccount(r.wallet),
     date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') && !isNaN(new Date(r.date + 'T00:00:00')) ? r.date : localDateStr(),
     note: String(r.note || ''),
   };
@@ -3272,9 +3297,9 @@ async function aiParse() {
       aiParsedResult = null;
       document.getElementById('aiPreview').classList.remove('show');
       document.getElementById('aiMultiPreview').innerHTML = '';   /* 清掉上一轮多笔卡片残留 */
-      prefillFormFromAI(parsed[0]);aiFilled = true;
+      prefillFormFromAI(parsed[0]);
       status.className = 'ai-status ok';
-      status.textContent = '已填入下方表单，可修改后点「记录」';
+      status.textContent = parsed[0].badWallet ? `没认出是哪个账户，先选了「${getAccounts()[0]?.name || ''}」，请核对` : '已填入下方表单，可修改后点「记录」';
     } else if (parsed.length > 1) {
       aiParsedResult = parsed;
       aiSingleWallet = parsed[0]?.wallet || getAccounts()[0]?.id || 'wx';
@@ -3291,7 +3316,7 @@ async function aiParse() {
       document.getElementById('aiPreview').classList.add('show');
 
       status.className = 'ai-status ok';
-      status.textContent = `识别到 ${parsed.length} 条，确认记录`;
+      status.textContent = `识别到 ${parsed.length} 条，确认记录` + (parsed.some(r => r.badWallet) ? '。有的没认出账户，请核对' : '');
     } else {
       aiParsedResult = null;
       document.getElementById('aiPreview').classList.remove('show');
@@ -3369,11 +3394,13 @@ function keepAiLeftovers(left){
   renderAiPreview(aiParsedResult);
   st.textContent=`这 ${left.length} 笔没记上：${[...new Set(left.map(l=>l[2]))].join('、')}`;
 }
-let aiFilled=false;
-function afterAiFilledSave(){if(!aiFilled)return;aiFilled=false;clearAiInput();document.getElementById('txDate').value=localDateStr()}
+let aiFilled=false,aiFilledText='';
+/* AI 填的那笔存好后：清掉识别过的原文（新打的句子不动），日期回到今天 */
+function afterAiFilledSave(){if(!aiFilled)return;aiFilled=false;if(document.getElementById('aiInput').value===aiFilledText)clearAiInput();document.getElementById('txDate').value=localDateStr()}
 function clearAiInput(){document.getElementById('aiInput').value='';document.getElementById('aiPreview').classList.remove('show');document.getElementById('aiStatus').textContent='';aiParsedResult=null;aiSingleWallet='';aiMultiWallets={}}
 /* AI 单笔识别结果 → 填进「记一笔」手动表单，用户可改，保存仍走 addRecord（不碰扣款逻辑） */
 function prefillFormFromAI(r){
+  aiFilled=true;aiFilledText=document.getElementById('aiInput').value;
   const type=r.type==='income'?'income':'expense';
   setType(type); // 会重置 selectedCat 并重绘分类网格
   const amtEl=document.getElementById('amount');
