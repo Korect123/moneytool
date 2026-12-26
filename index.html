@@ -2253,68 +2253,104 @@ function deleteAccount(id){
 /* 数据安全三道防线：
    ① cloudLoadOk 守卫：云端没读成功，就绝不允许写云端（否则空 data 会覆盖掉云端历史）
    ② localStorage 兜底：每次改动立即写本地，云端失败/离线也不丢
-   ③ 失败自动重试（退避）+ 联网即重试 */
+   ③ 失败自动重试（退避）+ 联网即重试
+   2026-12-26 补强：
+   ④ dataReady：账本还没装进 data 之前（只有空壳），不落盘、不上传，避免空账本盖掉云端和本地备份
+   ⑤ rev：每次改动 +1。读 / 写途中又记了账就能看出来：晚到的旧数据不盖新账，没传完的不标成已同步
+   ⑥ syncLock：读和写排队，一次只有一个在路上；syncEpoch：退出后，还在路上的旧请求作废 */
+let dataReady=false,dirty=false,rev=0,syncEpoch=0,syncLock=Promise.resolve(),loadWarned=false;
+function withSyncLock(fn){const p=syncLock.then(fn);syncLock=p.catch(()=>{});return p}
+/* 每个云端请求最多等 20 秒，免得一个卡死的请求把后面的同步全堵住 */
+function cloudCall(q){const c=new AbortController();let t;return Promise.race([q.abortSignal(c.signal),new Promise((_,no)=>{t=setTimeout(()=>{c.abort();no(new Error('云端请求超时'))},20000)})]).finally(()=>clearTimeout(t))}
 let cloudLoadOk=false,retryTimer=null,retryDelay=0,warnedFail=false;
 const RETRY_STEPS=[5000,15000,60000];
 function localKey(){return currentUser?'ledger_backup_'+currentUser.id:''}
 function saveLocal(dirty=true){
-  const k=localKey();if(!k)return;
+  const k=localKey();if(!k||!dataReady)return;
   try{localStorage.setItem(k,JSON.stringify({data,updatedAt:new Date().toISOString(),dirty}))}catch(e){console.warn('本地备份写入失败',e)}
 }
 function loadLocal(){
   const k=localKey();if(!k)return null;
   try{const raw=localStorage.getItem(k);return raw?JSON.parse(raw):null}catch(e){return null}
 }
-function markLocalSynced(){const b=loadLocal();if(b)saveLocal(false)}
+/* 没有账户的备份是加载完成前的空壳（旧版本会写出这种），不能当账本用 */
+function usableLocal(){const b=loadLocal();return b?.data?.accounts?.length&&Array.isArray(b.data.records)?b:null}
 function scheduleRetry(){
   clearTimeout(retryTimer);
   const wait=RETRY_STEPS[Math.min(retryDelay,RETRY_STEPS.length-1)];
   retryDelay++;
-  retryTimer=setTimeout(saveToCloud,wait);
+  retryTimer=setTimeout(()=>cloudLoadOk?saveToCloud():retryLoad(),wait);
 }
 async function saveToCloud(){
   if(!currentUser)return;
   if(!cloudLoadOk){setSS('err','只读保护中');return}   /* ← 堵住"空数据覆盖云端" */
-  setSS('syncing','同步中…');
-  try{
-    const{error}=await sb.from('ledger').upsert({user_id:currentUser.id,data,updated_at:new Date().toISOString()},{onConflict:'user_id'});
-    if(error)throw error;
-    clearTimeout(retryTimer);retryDelay=0;
-    markLocalSynced();
-    if(warnedFail){warnedFail=false;showToast('✓ 已同步')}
-    setSS('ok','已同步 '+new Date().toLocaleTimeString('zh',{hour:'2-digit',minute:'2-digit'}));
-  }catch(e){
-    saveLocal(true);
-    setSS('err','同步失败（已存本地）');
-    if(!warnedFail){warnedFail=true;showToast('⚠ 同步失败，数据已存本地，正在重试…','warn')}
-    scheduleRetry();
-    console.warn(e);
-  }
+  const epoch=syncEpoch,uid=currentUser.id;
+  return withSyncLock(async()=>{
+    if(epoch!==syncEpoch||!cloudLoadOk||!dataReady||!dirty)return;   /* 前一次已经一起传上去了 */
+    const rev0=rev;
+    setSS('syncing','同步中…');
+    try{
+      const{error}=await cloudCall(sb.from('ledger').upsert({user_id:uid,data:JSON.parse(JSON.stringify(data)),updated_at:new Date().toISOString()},{onConflict:'user_id'}));
+      if(epoch!==syncEpoch)return;
+      if(error)throw error;
+      clearTimeout(retryTimer);retryDelay=0;
+      dirty=rev!==rev0;                          /* 上传途中又记了账 → 还有没传的，等下一次 */
+      saveLocal(dirty);
+      if(warnedFail){warnedFail=false;showToast('✓ 已同步')}
+      setSS('ok','已同步 '+new Date().toLocaleTimeString('zh',{hour:'2-digit',minute:'2-digit'}));
+    }catch(e){
+      if(epoch!==syncEpoch)return;
+      saveLocal(true);
+      setSS('err','同步失败（已存本地）');
+      if(!warnedFail){warnedFail=true;showToast('⚠ 同步失败，数据已存本地，正在重试…','warn')}
+      scheduleRetry();
+      console.warn(e);
+    }
+  });
 }
 async function loadFromCloud(){
   if(!currentUser)return;
-  setSS('syncing','加载中…');
-  try{
-    const{data:rows,error}=await sb.from('ledger').select('data,updated_at').eq('user_id',currentUser.id).single();
-    if(error&&error.code!=='PGRST116')throw error;
-    const local=loadLocal();
-    const localNewer=local&&local.dirty&&(!rows?.updated_at||local.updatedAt>rows.updated_at);
-    if(localNewer)data=local.data;              /* 本地有未同步且更新的账 → 用本地并推上去 */
-    else if(rows?.data)data=rows.data;
-    migrateData();
-    cloudLoadOk=true;                            /* 读成功，解锁写入 */
-    setSS('ok','已同步');
-    if(localNewer){showToast('已恢复本地未同步的记录');debouncedSync()}
-    else saveLocal(false);
-  }catch(e){
-    cloudLoadOk=false;                           /* 读失败 → 锁死写入，绝不覆盖云端 */
-    const local=loadLocal();
-    if(local?.data){data=local.data;migrateData();setSS('err','离线（本地数据，只读）');showToast('⚠ 云端加载失败，正在显示本地备份，暂不会写入云端','warn')}
-    else{setSS('err','加载失败（只读）');showToast('⚠ 云端加载失败，已进入只读保护，请检查网络后刷新','err')}
-    console.warn(e);
-  }
+  const epoch=syncEpoch,uid=currentUser.id;
+  return withSyncLock(async()=>{
+    if(epoch!==syncEpoch)return;
+    const rev0=rev;
+    setSS('syncing','加载中…');
+    try{
+      const{data:rows,error}=await cloudCall(sb.from('ledger').select('data,updated_at').eq('user_id',uid).single());
+      if(epoch!==syncEpoch)return;
+      if(error&&error.code!=='PGRST116')throw error;
+      const local=usableLocal();
+      const editedWhileLoading=dataReady&&rev!==rev0;   /* 读的途中又记了账 → 这份云端数据已经过时，以手上的为准 */
+      const localNewer=!editedWhileLoading&&local&&local.dirty&&(!rows?.updated_at||local.updatedAt>rows.updated_at);
+      if(!editedWhileLoading){
+        if(localNewer)data=local.data;              /* 本地有未同步且更新的账 → 用本地并推上去 */
+        else if(rows?.data)data=rows.data;
+        else if(local)data=local.data;              /* 云端没读到任何行，但本机有账本 → 不能当成空账本 */
+      }
+      migrateData();
+      dataReady=true;cloudLoadOk=true;             /* 读成功，解锁写入 */
+      clearTimeout(retryTimer);retryDelay=0;loadWarned=false;
+      setSS('ok','已同步');
+      if(localNewer)showToast('已恢复本地未同步的记录');
+      if(localNewer||editedWhileLoading)debouncedSync();
+      else{dirty=false;saveLocal(false)}
+    }catch(e){
+      if(epoch!==syncEpoch)return;
+      cloudLoadOk=false;                           /* 读失败 → 锁死写入，绝不覆盖云端 */
+      const local=dataReady?null:usableLocal();    /* 手上已经有账本就留着，不用备份倒回去 */
+      if(local){data=local.data;migrateData();dataReady=true;dirty=!!local.dirty}
+      if(dataReady){setSS('err','离线（本地数据，只读）');if(!loadWarned)showToast('⚠ 云端加载失败，正在显示本地备份，暂不会写入云端','warn')}
+      else{setSS('err','加载失败（只读）');if(!loadWarned)showToast('⚠ 云端加载失败，已进入只读保护，请检查网络后刷新','err')}
+      loadWarned=true;scheduleRetry();
+      console.warn(e);
+    }
+  });
 }
-function debouncedSync(){saveLocal(true);clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,800)}
+function notReady(){if(dataReady)return false;showToast('账本还没加载好，请稍等再记，刚才的改动没有保存','warn');return true}
+function debouncedSync(){
+  if(!dataReady){setTimeout(notReady,0);return}   /* setTimeout：盖过调用方紧接着弹的「已记录」 */
+  rev++;dirty=true;saveLocal(true);clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,800)
+}
 function retryLoad(){if(!cloudLoadOk&&currentUser)loadFromCloud().then(()=>{if(cloudLoadOk){refreshAllUI();renderOverview();renderAddPage();showToast('✓ 已重新连接云端')}})}
 window.addEventListener('online',()=>{if(!cloudLoadOk)retryLoad();else if(warnedFail){clearTimeout(retryTimer);retryDelay=0;saveToCloud()}});
 
@@ -2367,7 +2403,7 @@ function migrateData(){
 let authMode='login';
 function switchAuthTab(mode){authMode=mode;document.getElementById('authBtn').disabled=false;document.querySelectorAll('.auth-tab').forEach((t,i)=>t.classList.toggle('active',['login','register'][i]===mode));document.getElementById('authBtn').textContent=mode==='login'?'登录':'注册';document.getElementById('authMsg').innerHTML=''}
 async function doAuth(){const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;const btn=document.getElementById('authBtn'),msg=document.getElementById('authMsg');if(!email||!password){msg.className='auth-err';msg.textContent='请填写邮箱和密码';return}if(!sb){showToast('初始化中，请稍候');return}btn.disabled=true;btn.textContent='请稍候…';msg.innerHTML='';try{const res=authMode==='login'?await sb.auth.signInWithPassword({email,password}):await sb.auth.signUp({email,password});if(res.error)throw res.error;if(authMode==='register'&&!res.data.session){msg.className='auth-ok';msg.textContent='注册成功！请查收验证邮件后登录。';btn.disabled=false;btn.textContent='注册'}}catch(e){msg.className='auth-err';msg.textContent=e.message==='Invalid login credentials'?'邮箱或密码错误':e.message;btn.disabled=false;btn.textContent=authMode==='login'?'登录':'注册'}}
-async function doLogout(){await sb.auth.signOut();currentUser=null;cloudLoadOk=false;clearTimeout(retryTimer);retryDelay=0;warnedFail=false;lastShownNums.clear();data={accounts:[],balances:{},records:[],budget:0,recurringBills:[],categoryBudgets:{}};document.getElementById('appWrap').classList.remove('visible');const _bg2=document.getElementById('appBg');if(_bg2)_bg2.style.display='none';document.getElementById('authWrap').style.display='flex';document.getElementById('authEmail').value='';document.getElementById('authPassword').value='';switchAuthTab('login')}
+async function doLogout(){await sb.auth.signOut();currentUser=null;cloudLoadOk=false;syncEpoch++;dataReady=dirty=loadWarned=false;syncLock=Promise.resolve();clearTimeout(syncTimer);clearTimeout(retryTimer);retryDelay=0;warnedFail=false;lastShownNums.clear();data={accounts:[],balances:{},records:[],budget:0,recurringBills:[],categoryBudgets:{}};document.getElementById('appWrap').classList.remove('visible');const _bg2=document.getElementById('appBg');if(_bg2)_bg2.style.display='none';document.getElementById('authWrap').style.display='flex';document.getElementById('authEmail').value='';document.getElementById('authPassword').value='';switchAuthTab('login')}
 async function enterApp(user){currentUser=user;document.getElementById('authWrap').style.display='none';document.getElementById('appWrap').classList.add('visible');const _bg=document.getElementById('appBg');if(_bg)_bg.style.display='block';document.getElementById('userEmail').textContent=user.email;setTimeout(()=>{const el=document.getElementById('settingsEmail');if(el)el.textContent=user.email},100);document.getElementById('txDate').value=localDateStr();document.getElementById('moveTxDate').value=localDateStr();activeMonth=localYM();activeYear=new Date().getFullYear();const months=['一','二','三','四','五','六','七','八','九','十','十一','十二'];document.getElementById('monthBadge').textContent=months[new Date().getMonth()]+'月';selectedCat='';await loadFromCloud();await loadFxRates();refreshAllUI();renderOverview();renderAddPage();renderRecurringDue();const aiBox=document.getElementById('aiBox');if(aiBox)aiBox.style.display='block'}
 function initSupabase(){if(typeof supabase!=='undefined'){sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON);sb.auth.onAuthStateChange((event,session)=>{if(session?.user)enterApp(session.user);else{document.getElementById('appWrap').classList.remove('visible');document.getElementById('authWrap').style.display='flex'}})}else{if(!initSupabase._c)initSupabase._c=0;initSupabase._c++;if(initSupabase._c<30)setTimeout(initSupabase,500);else console.warn('Supabase CDN 加载超时')}}
 window.addEventListener('load',initSupabase);
@@ -2398,7 +2434,7 @@ function renderEditCatGrid(){const cats=CATS[editType]||[];const el=document.get
 function selectEditCat(cat){editSelectedCat=cat;renderEditCatGrid()}
 
 /* ===== 新增记录 ===== */
-function addRecord(){const amt=parseFloat(document.getElementById('amount').value);if(!amt||amt<=0){showToast('请输入有效金额','err');return}if(!selectedCat){showToast('请选择分类','err');return}const wallet=document.getElementById('wallet').value;const date=document.getElementById('txDate').value||localDateStr();const borrower=document.getElementById('borrower').value.trim();const note=document.getElementById('noteText').value.trim();let actualWallet=wallet,redirected=false;if(curType==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){showToast(res.msg,'err');return}actualWallet=res.actualWallet;redirected=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=curType==='expense'&&selectedCat==='资金流转'&&borrower!=='';data.records.unshift({id:Date.now(),type:curType,amt,desc:selectedCat,wallet:actualWallet,date,fx:fxForWallet(actualWallet),...(note?{note}:{}),...(redirected?{redirected:true}:{}),...(isLoan?{loan:true,borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);debouncedSync();document.getElementById('amount').value='';afterAiFilledSave();document.getElementById('borrower').value='';document.getElementById('noteText').value='';selectedCat='';renderCatGrid();const accName=getAccount(actualWallet)?.name||'未知';const detail=`${fmtAmt(actualWallet,amt)} · ${data.records[0].desc} · ${accName} → 余 ${fmtCur(getAccount(actualWallet)?.currency||'CNY',data.balances[actualWallet]||0)}`;let msg=redirected?`✓ ${detail}（钱包余额不足，已从${accName}扣）`:isLoan?`✓ ${detail}，待 ${borrower} 还款`:`✓ ${detail}`;showToast(msg);renderOverview();renderAddPage();document.getElementById('amount').focus()}
+function addRecord(){if(notReady())return;const amt=parseFloat(document.getElementById('amount').value);if(!amt||amt<=0){showToast('请输入有效金额','err');return}if(!selectedCat){showToast('请选择分类','err');return}const wallet=document.getElementById('wallet').value;const date=document.getElementById('txDate').value||localDateStr();const borrower=document.getElementById('borrower').value.trim();const note=document.getElementById('noteText').value.trim();let actualWallet=wallet,redirected=false;if(curType==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){showToast(res.msg,'err');return}actualWallet=res.actualWallet;redirected=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=curType==='expense'&&selectedCat==='资金流转'&&borrower!=='';data.records.unshift({id:Date.now(),type:curType,amt,desc:selectedCat,wallet:actualWallet,date,fx:fxForWallet(actualWallet),...(note?{note}:{}),...(redirected?{redirected:true}:{}),...(isLoan?{loan:true,borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);debouncedSync();document.getElementById('amount').value='';afterAiFilledSave();document.getElementById('borrower').value='';document.getElementById('noteText').value='';selectedCat='';renderCatGrid();const accName=getAccount(actualWallet)?.name||'未知';const detail=`${fmtAmt(actualWallet,amt)} · ${data.records[0].desc} · ${accName} → 余 ${fmtCur(getAccount(actualWallet)?.currency||'CNY',data.balances[actualWallet]||0)}`;let msg=redirected?`✓ ${detail}（钱包余额不足，已从${accName}扣）`:isLoan?`✓ ${detail}，待 ${borrower} 还款`:`✓ ${detail}`;showToast(msg);renderOverview();renderAddPage();document.getElementById('amount').focus()}
 function addMoveRecord(){const amt=parseFloat(document.getElementById('moveAmt').value);const from=document.getElementById('moveFrom').value;const to=document.getElementById('moveTo').value;const date=document.getElementById('moveTxDate').value||localDateStr();if(!amt||amt<=0){showToast('请输入有效金额','err');return}if(from===to){showToast('转出和转入账户不能相同','err');return}const fromAcc=getAccount(from),toAcc=getAccount(to);if(!fromAcc||!toAcc){showToast('账户不存在','err');return}if(fromAcc.currency!==toAcc.currency){showToast('不能跨币种挪钱','err');return}if((data.balances[from]||0)<amt){showToast(`${fromAcc.name}余额不足（${fmtCur(fromAcc.currency,data.balances[from])}）`,'err');return}data.balances[from]-=amt;data.balances[to]=(data.balances[to]||0)+amt;data.records.unshift({id:Date.now(),type:'transfer',amt,fromWallet:from,toWallet:to,wallet:from,date,note:`${fromAcc.name}挪至${toAcc.name}`});markJustAdded([data.records[0].id]);debouncedSync();document.getElementById('moveAmt').value='';showToast(`✓ 已将 ${fmtCur(fromAcc.currency,amt)} 从${fromAcc.name}挪至${toAcc.name}`);renderOverview();renderAddPage();document.getElementById('moveAmt').focus()}
 
 /* ===== 全局点击委托 ===== */
@@ -3319,7 +3355,7 @@ function setAiRowCat(i,cat){
 }
 function selectMultiWallet(idx,w){aiMultiWallets[idx]=w;const card=document.querySelector(`.ai-multi-card[data-idx="${idx}"]`);if(card)card.querySelectorAll('.wcap').forEach(btn=>btn.classList.toggle('active',btn.dataset.w===w))}
 function renderAiPreview(records){const single=records.length===1;if(single){const r=records[0];const acc=getAccount(r.wallet||aiSingleWallet);document.getElementById('pvType').textContent=r.type==='expense'?'支出':'收入';document.getElementById('pvAmt').textContent=r.amount?fmtCur(acc?.currency||'CNY',r.amount):'—';document.getElementById('pvDesc').textContent=r.desc||'—';document.getElementById('pvNote').textContent=r.borrower?`借给：${r.borrower}`:(r.note||'—');document.getElementById('pvDate').textContent=r.date?fmtDate(r.date):fmtDate(localDateStr());renderWalletCaps(document.getElementById('pvWalletCaps'),aiSingleWallet,'selectSingleWallet');document.getElementById('aiSinglePreview').style.display='block';document.getElementById('aiMultiPreview').style.display='none';document.getElementById('aiConfirmBtn').textContent='确认记录 →'}else{document.getElementById('aiSinglePreview').style.display='none';document.getElementById('aiMultiPreview').innerHTML='<div class="ai-multi-grid">'+records.map((r,i)=>aiRowCardHTML(r,i)).join('')+'</div>';document.getElementById('aiMultiPreview').style.display='block';document.getElementById('aiConfirmBtn').textContent=`全部记录（${records.length} 笔）→`}}
-function aiConfirmAll(){if(!aiParsedResult||!aiParsedResult.length)return;if(aiParsedResult.length===1){const r=aiParsedResult[0];const amt=parseFloat(r.amount);if(!amt||amt<=0){showToast('金额无效','err');return}const wallet=aiSingleWallet;const type=r.type||'expense';let aw=wallet,rd=false;if(type==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){showToast(res.msg,'err');return}aw=res.actualWallet;rd=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=(type==='expense'&&r.desc==='资金流转'&&r.borrower);data.records.unshift({id:Date.now(),type,amt,desc:r.desc||'未备注',wallet:aw,date:r.date||localDateStr(),fx:fxForWallet(aw),...(r.note?{note:r.note}:{}),...(rd?{redirected:true}:{}),...(isLoan?{loan:true,borrower:r.borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);debouncedSync();clearAiInput();renderOverview();renderAddPage();showToast(isLoan?`✓ 已记录，待 ${r.borrower} 还款`:'✓ 已记录');return}syncAiRowsFromDOM();let ok=0;const left=[];aiParsedResult.forEach((r,i)=>{const amt=parseFloat(r.amount);if(!amt||amt<=0){left.push([r,i,'没填金额']);return}if(!r.desc){left.push([r,i,'没选分类']);return}const wallet=aiMultiWallets[i]||r.wallet||getAccounts()[0]?.id||'wx';const type=r.type||'expense';let aw=wallet,rd=false;if(type==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){left.push([r,i,res.msg]);return}aw=res.actualWallet;rd=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=(type==='expense'&&r.desc==='资金流转'&&r.borrower);data.records.unshift({id:Date.now()+ok,type,amt,desc:r.desc||'未备注',wallet:aw,date:r.date||localDateStr(),fx:fxForWallet(aw),...(r.note?{note:r.note}:{}),...(rd?{redirected:true}:{}),...(isLoan?{loan:true,borrower:r.borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);ok++});if(ok)debouncedSync();if(!left.length){clearAiInput();renderOverview();renderAddPage();showToast(`✓ 已记录 ${ok} 笔`);return}keepAiLeftovers(left);renderOverview();renderAddPage();showToast(`已记录 ${ok} 笔，还有 ${left.length} 笔没记上：${left[0][2]}`,'warn')}
+function aiConfirmAll(){if(notReady())return;if(!aiParsedResult||!aiParsedResult.length)return;if(aiParsedResult.length===1){const r=aiParsedResult[0];const amt=parseFloat(r.amount);if(!amt||amt<=0){showToast('金额无效','err');return}const wallet=aiSingleWallet;const type=r.type||'expense';let aw=wallet,rd=false;if(type==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){showToast(res.msg,'err');return}aw=res.actualWallet;rd=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=(type==='expense'&&r.desc==='资金流转'&&r.borrower);data.records.unshift({id:Date.now(),type,amt,desc:r.desc||'未备注',wallet:aw,date:r.date||localDateStr(),fx:fxForWallet(aw),...(r.note?{note:r.note}:{}),...(rd?{redirected:true}:{}),...(isLoan?{loan:true,borrower:r.borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);debouncedSync();clearAiInput();renderOverview();renderAddPage();showToast(isLoan?`✓ 已记录，待 ${r.borrower} 还款`:'✓ 已记录');return}syncAiRowsFromDOM();let ok=0;const left=[];aiParsedResult.forEach((r,i)=>{const amt=parseFloat(r.amount);if(!amt||amt<=0){left.push([r,i,'没填金额']);return}if(!r.desc){left.push([r,i,'没选分类']);return}const wallet=aiMultiWallets[i]||r.wallet||getAccounts()[0]?.id||'wx';const type=r.type||'expense';let aw=wallet,rd=false;if(type==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){left.push([r,i,res.msg]);return}aw=res.actualWallet;rd=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=(type==='expense'&&r.desc==='资金流转'&&r.borrower);data.records.unshift({id:Date.now()+ok,type,amt,desc:r.desc||'未备注',wallet:aw,date:r.date||localDateStr(),fx:fxForWallet(aw),...(r.note?{note:r.note}:{}),...(rd?{redirected:true}:{}),...(isLoan?{loan:true,borrower:r.borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);ok++});if(ok)debouncedSync();if(!left.length){clearAiInput();renderOverview();renderAddPage();showToast(`✓ 已记录 ${ok} 笔`);return}keepAiLeftovers(left);renderOverview();renderAddPage();showToast(`已记录 ${ok} 笔，还有 ${left.length} 笔没记上：${left[0][2]}`,'warn')}
 /* 没记上的几笔留在原处等用户改；原文清掉，免得再点「识别」把已记的又记一遍 */
 function keepAiLeftovers(left){
   document.getElementById('aiInput').value='';
