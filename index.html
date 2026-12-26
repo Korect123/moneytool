@@ -2385,9 +2385,13 @@ function deleteAccount(id){
    2026-12-26 补强：
    ④ dataReady：账本还没装进 data 之前（只有空壳），不落盘、不上传，避免空账本盖掉云端和本地备份
    ⑤ rev：每次改动 +1。读 / 写途中又记了账就能看出来：晚到的旧数据不盖新账，没传完的不标成已同步
-   ⑥ cloudAt / dirtyAt：上次见到的云端版本、手上最近一次没传完的改动；重新读取时用来判断手上的账该不该留
-   ⑦ syncLock：读和写排队，一次只有一个在路上；syncEpoch：退出后，还在路上的旧请求作废 */
-let dataReady=false,dirty=false,rev=0,syncEpoch=0,syncLock=Promise.resolve(),loadWarned=false,cloudAt='',dirtyAt='';
+   ⑥ syncLock：读和写排队，一次只有一个在路上；syncEpoch：退出后，还在路上的旧请求作废
+   两台设备（作者 2026-12-26 确认）：
+   ⑦ cloudVer / cloudBase：上次与云端一致时的版本号（updated_at 原样保存，只比相等、不比早晚）和内容。
+      只在云端仍是这一版时才写；被另一台改过就先按每一笔合并再写，两边新记的都留下 */
+let dataReady=false,dirty=false,rev=0,syncEpoch=0,syncLock=Promise.resolve(),loadWarned=false,cloudVer=null,cloudBase=null;
+let lastTry=null;   /* 最近一次上传的内容：回应丢了但其实写成功时，靠它认出云端那版就是自己写的 */
+const cloneLedger=d=>JSON.parse(JSON.stringify(d));
 function withSyncLock(fn){const p=syncLock.then(fn);syncLock=p.catch(()=>{});return p}
 /* 每个云端请求最多等 20 秒，免得一个卡死的请求把后面的同步全堵住；
    首次加载后面没人排队，等 60 秒，照顾很慢的网络 */
@@ -2395,9 +2399,11 @@ function cloudCall(q,wait=dataReady?20000:60000){const c=new AbortController();l
 let cloudLoadOk=false,retryTimer=null,retryDelay=0,warnedFail=false;
 const RETRY_STEPS=[5000,15000,60000];
 function localKey(){return currentUser?'ledger_backup_'+currentUser.id:''}
-function saveLocal(dirty=true){
+function saveLocal(){
   const k=localKey();if(!k||!dataReady)return;
-  try{localStorage.setItem(k,JSON.stringify({data,updatedAt:new Date().toISOString(),dirty}))}catch(e){console.warn('本地备份写入失败',e)}
+  const b={data,updatedAt:new Date().toISOString(),dirty,ver:cloudVer};
+  try{localStorage.setItem(k,JSON.stringify(dirty?{...b,base:cloudBase}:b))}
+  catch(e){try{localStorage.setItem(k,JSON.stringify(b))}catch(e){console.warn('本地备份写入失败',e)}}   /* 存不下时先舍掉 base，账本本身优先 */
 }
 function loadLocal(){
   const k=localKey();if(!k)return null;
@@ -2411,28 +2417,100 @@ function scheduleRetry(){
   retryDelay++;
   retryTimer=setTimeout(()=>cloudLoadOk?saveToCloud():retryLoad(),wait);
 }
+/* 在 d 上跑一遍老数据迁移，不影响当前 data */
+function migratedLedger(d){const keep=data;try{data=cloneLedger(d);migrateData();return data}finally{data=keep}}
+/* 三方合并：base=上次与云端一致时的内容。只有一边改过就用那一边；两边都改了同一条用本机的；
+   一边删一边改则保留改的那条（宁多勿丢）。余额不直接合并：先合并每个账户的「起始余额」，再按合并后的流水重算，保证余额永远对得上流水。 */
+function mergeLedger(base,mine,theirs){
+  const canon=x=>x&&typeof x==='object'?(Array.isArray(x)?x.map(canon):Object.fromEntries(Object.keys(x).sort().map(k=>[k,canon(x[k])]))):x;
+  const same=(x,y)=>JSON.stringify(canon(x))===JSON.stringify(canon(y));
+  const pick=(b,m,t)=>same(b,m)?t:m;
+  const b=base||{},out={};
+  const byId=(k,addFirst)=>{
+    const index=l=>{const c={};return new Map((l||[]).map(x=>{const n=c[x.id]=(c[x.id]||0)+1;return[x.id+'#'+n,x]}))};   /* 万一有重复 id，按出现次序区分，不合并掉 */
+    const B=index(b[k]),M=index(mine[k]),T=index(theirs[k]);
+    const added=[...M].filter(([id,m])=>!T.has(id)&&(!B.has(id)||!same(B.get(id),m))).map(([,m])=>m);
+    const kept=[];
+    T.forEach((t,id)=>{const m=M.get(id),o=B.get(id);if(m)kept.push(pick(o,m,t));else if(!o||!same(o,t))kept.push(t)});
+    return addFirst?[...added,...kept]:[...kept,...added];
+  };
+  const pickMap=k=>{const r={};new Set([...Object.keys(mine[k]||{}),...Object.keys(theirs[k]||{})]).forEach(x=>{const v=pick(b[k]?.[x],mine[k]?.[x],theirs[k]?.[x]);if(v!==undefined)r[x]=v});return r};
+  new Set([...Object.keys(mine),...Object.keys(theirs)]).forEach(k=>{const v=pick(b[k],mine[k],theirs[k]);if(v!==undefined)out[k]=v});
+  out.accounts=byId('accounts');out.records=byId('records',true);out.recurringBills=byId('recurringBills',true);out.categoryBudgets=pickMap('categoryBudgets');
+  const ids=new Set(out.accounts.map(a=>a.id)),gone=new Set((b.accounts||[]).map(a=>a.id).filter(id=>!ids.has(id)));
+  if(gone.size)out.records=out.records.map(r=>{const c={...r};['wallet','fromWallet','toWallet'].forEach(f=>{if(gone.has(c[f]))c[f]='_deleted'});return c});
+  const flow=(d,id)=>(d.records||[]).reduce((s,r)=>s+walletEffect(r,id),0),cents=n=>Math.round(n*100)/100;
+  const opening=(d,id)=>d.balances?.[id]===undefined?undefined:cents(d.balances[id]-flow(d,id));
+  out.balances={};
+  ids.forEach(id=>{const m=opening(mine,id),t=opening(theirs,id);const o=m===undefined?t:t===undefined?m:pick(opening(b,id),m,t);out.balances[id]=cents((o||0)+flow(out,id))});
+  return out;
+}
+/* 把刚读到的云端行落进 data。push=还有本机改动要传上去 */
+function applyCloudRow(row){
+  const ms=t=>Date.parse(t||'')||0;
+  let local=dataReady?null:usableLocal();
+  if(local&&!local.ver&&!local.data.records.length&&row?.data?.records?.length)local=null;   /* 旧版留下的 0 笔备份、云端有账 → 多半是空壳，不采用 */
+  if(lastTry&&row&&ms(row.updated_at)===ms(lastTry.at)){cloudVer=row.updated_at;cloudBase=lastTry.data}
+  const mine=dataReady?{data,dirty,ver:cloudVer,base:cloudBase}:local;
+  const cloud=row?.data?migratedLedger(row.data):null;
+  let merged=false;
+  if(!cloud){                                    /* 云端没有这一行：新用户；若本机有账本就用本机的，不当成空账本 */
+    if(mine)data=mine.data;
+    migrateData();
+    dirty=!!mine&&(mine.dirty||!!mine.ver);cloudBase=null;
+  }else if(!mine||!mine.dirty){data=cloud;dirty=false;cloudBase=cloneLedger(cloud)}
+  else if(mine.ver&&mine.ver===row.updated_at){data=mine.data;migrateData();dirty=true;cloudBase=mine.base||cloneLedger(cloud)}   /* 云端没人动过 → 手上的直接接着传 */
+  else{
+    data=mine.data;migrateData();
+    data=mergeLedger(mine.base,data,cloud);dirty=true;cloudBase=cloneLedger(cloud);merged=true;
+    data.records.forEach(l=>{if(l.loan&&data.records.some(x=>x.repayOf===l.id))syncLoanStatus(l.id)});
+  }
+  cloudVer=row?.updated_at||null;dataReady=true;
+  saveLocal();
+  return{push:dirty,merged,restored:!!local?.dirty};
+}
+async function readCloudRow(uid){
+  const{data:row,error}=await cloudCall(sb.from('ledger').select('data,updated_at').eq('user_id',uid).single());
+  if(error&&error.code!=='PGRST116')throw error;
+  /* 登录失效时会以匿名身份读到 0 行，不能当成空账本 */
+  if(!row&&!(await sb.auth.getSession()).data.session)throw new Error('登录已失效');
+  return row;
+}
 async function saveToCloud(){
   if(!currentUser)return;
   if(!cloudLoadOk){setSS('err','只读保护中');return}   /* ← 堵住"空数据覆盖云端" */
   const epoch=syncEpoch,uid=currentUser.id;
   return withSyncLock(async()=>{
     if(epoch!==syncEpoch||!cloudLoadOk||!dataReady||!dirty)return;   /* 前一次已经一起传上去了 */
-    const rev0=rev;
     setSS('syncing','同步中…');
     try{
-      const at=new Date().toISOString();
-      const{error}=await cloudCall(sb.from('ledger').upsert({user_id:uid,data:JSON.parse(JSON.stringify(data)),updated_at:at},{onConflict:'user_id'}));
-      if(epoch!==syncEpoch)return;
-      if(error)throw error;
+      let force=false;
+      for(let tries=0;;tries++){
+        const rev0=rev,sent=cloneLedger(data),at=new Date().toISOString(),t=sb.from('ledger'),row={user_id:uid,data:sent,updated_at:at};
+        lastTry={at,data:sent};
+        /* 只在云端仍是「我上次看到的那版」时才写；一行都没命中 = 另一台写过了 */
+        const q=force?t.upsert(row,{onConflict:'user_id'}):cloudVer?t.update({data:sent,updated_at:at}).eq('user_id',uid).eq('updated_at',cloudVer):t.insert(row);
+        const{data:hit,error}=await cloudCall(q.select('updated_at'));
+        if(epoch!==syncEpoch)return;
+        if(error&&error.code!=='23505')throw error;
+        if(!error&&hit?.length){
+          cloudVer=hit[0].updated_at;cloudBase=sent;
+          dirty=rev!==rev0;                      /* 上传途中又记了账 → 还有没传的，等下一次 */
+          saveLocal();break;
+        }
+        if(tries>=4)throw new Error('云端一直在变，稍后重试');
+        const before=cloudVer,now=await readCloudRow(uid);
+        if(epoch!==syncEpoch)return;
+        /* 版本明明没变却没命中：说明数据库不认这个条件，退回整份写入，不能让同步卡死 */
+        force=!!now&&!!before&&now.updated_at===before;
+        if(applyCloudRow(now).merged){refreshAfterMerge();showToast('✓ 已合并另一台设备的记录')}
+      }
       clearTimeout(retryTimer);retryDelay=0;
-      cloudAt=at;
-      dirty=rev!==rev0;                          /* 上传途中又记了账 → 还有没传的，等下一次 */
-      saveLocal(dirty);
       if(warnedFail){warnedFail=false;showToast('✓ 已同步')}
       setSS('ok','已同步 '+new Date().toLocaleTimeString('zh',{hour:'2-digit',minute:'2-digit'}));
     }catch(e){
       if(epoch!==syncEpoch)return;
-      saveLocal(true);
+      saveLocal();
       setSS('err','同步失败（已存本地）');
       if(!warnedFail){warnedFail=true;showToast('⚠ 同步失败，数据已存本地，正在重试…','warn')}
       scheduleRetry();
@@ -2440,45 +2518,28 @@ async function saveToCloud(){
     }
   });
 }
+function refreshAfterMerge(){refreshAllUI();renderOverview();renderAddPage();if(document.body.dataset.tab==='records')renderRecords();refreshCardDetail()}
 async function loadFromCloud(){
   if(!currentUser)return;
   const epoch=syncEpoch,uid=currentUser.id;
   return withSyncLock(async()=>{
     if(epoch!==syncEpoch)return;
-    const rev0=rev;
     setSS('syncing','加载中…');
     try{
-      const{data:rows,error}=await cloudCall(sb.from('ledger').select('data,updated_at').eq('user_id',uid).single());
+      const row=await readCloudRow(uid);
       if(epoch!==syncEpoch)return;
-      if(error&&error.code!=='PGRST116')throw error;
-      /* 登录失效时会以匿名身份读到 0 行，不能当成空账本 */
-      if(!rows&&!(await sb.auth.getSession()).data.session)throw new Error('登录已失效');
-      if(epoch!==syncEpoch)return;
-      const ms=t=>Date.parse(t||'')||0,rowAt=ms(rows?.updated_at);
-      /* 手上有没传完的账就留着：读的途中又记了、云端还是我上次见到的那版、或我改得更晚。
-         不只看本地备份——存储写满或被禁用时，备份里没有这笔 */
-      const keepMine=dataReady&&(rev!==rev0||(dirty&&(rowAt===ms(cloudAt)||ms(dirtyAt)>rowAt)));
-      const local=usableLocal();
-      const emptyLocal=!local?.data.records.length&&rows?.data?.records?.length>0;   /* 备份 0 笔、云端有账 → 多半是旧版空壳，不采用 */
-      const localNewer=!keepMine&&local&&local.dirty&&!emptyLocal&&(!rows?.updated_at||ms(local.updatedAt)>rowAt);
-      if(!keepMine){
-        if(localNewer)data=local.data;              /* 本地有未同步且更新的账 → 用本地并推上去 */
-        else if(rows?.data)data=rows.data;
-        else if(local)data=local.data;              /* 云端没读到任何行，但本机有账本 → 不能当成空账本 */
-      }
-      migrateData();
-      cloudAt=rows?.updated_at||'';
-      dataReady=true;cloudLoadOk=true;             /* 读成功，解锁写入 */
+      const r=applyCloudRow(row);                  /* 读的途中又记了账也不怕：以手上的为准去合并 */
+      cloudLoadOk=true;                            /* 读成功，解锁写入 */
       clearTimeout(retryTimer);retryDelay=0;loadWarned=false;
       setSS('ok','已同步');
-      if(localNewer)showToast('已恢复本地未同步的记录');
-      if(localNewer||keepMine)debouncedSync();
-      else{dirty=false;saveLocal(false)}
+      if(r.merged)showToast('✓ 已合并另一台设备的记录');
+      else if(r.restored&&r.push)showToast('已恢复本地未同步的记录');
+      if(r.push){clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,0)}
     }catch(e){
       if(epoch!==syncEpoch)return;
       cloudLoadOk=false;                           /* 读失败 → 锁死写入，绝不覆盖云端 */
       const local=dataReady?null:usableLocal();    /* 手上已经有账本就留着，不用备份倒回去 */
-      if(local){data=local.data;migrateData();dataReady=true;dirty=!!local.dirty}
+      if(local){data=local.data;migrateData();dataReady=true;dirty=!!local.dirty;cloudVer=local.ver||null;cloudBase=local.base||(dirty?null:cloneLedger(data))}
       if(dataReady){setSS('err','离线（本地数据，只读）');if(!loadWarned)showToast('⚠ 云端加载失败，正在显示本地备份，暂不会写入云端','warn')}
       else{setSS('err','加载失败（只读）');if(!loadWarned)showToast('⚠ 云端加载失败，已进入只读保护，请检查网络后刷新','err')}
       loadWarned=true;scheduleRetry();
@@ -2489,7 +2550,7 @@ async function loadFromCloud(){
 function notReady(){if(dataReady)return false;showToast('账本还没加载好，请稍等再记，刚才的改动没有保存','warn');return true}
 function debouncedSync(){
   if(!dataReady){setTimeout(notReady,0);return}   /* setTimeout：盖过调用方紧接着弹的「已记录」 */
-  rev++;dirty=true;dirtyAt=new Date().toISOString();saveLocal(true);clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,800)
+  rev++;dirty=true;saveLocal();clearTimeout(syncTimer);syncTimer=setTimeout(saveToCloud,800)
 }
 function retryLoad(){if(!cloudLoadOk&&currentUser)loadFromCloud().then(()=>{if(cloudLoadOk){refreshAllUI();renderOverview();renderAddPage();showToast('✓ 已重新连接云端')}})}
 window.addEventListener('online',()=>{if(!cloudLoadOk)retryLoad();else if(warnedFail){clearTimeout(retryTimer);retryDelay=0;saveToCloud()}});
@@ -2543,7 +2604,7 @@ function migrateData(){
 let authMode='login';
 function switchAuthTab(mode){authMode=mode;document.getElementById('authBtn').disabled=false;document.querySelectorAll('.auth-tab').forEach((t,i)=>t.classList.toggle('active',['login','register'][i]===mode));document.getElementById('authBtn').textContent=mode==='login'?'登录':'注册';document.getElementById('authMsg').innerHTML=''}
 async function doAuth(){const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;const btn=document.getElementById('authBtn'),msg=document.getElementById('authMsg');if(!email||!password){msg.className='auth-err';msg.textContent='请填写邮箱和密码';return}if(!sb){showToast('初始化中，请稍候');return}btn.disabled=true;btn.textContent='请稍候…';msg.innerHTML='';try{const res=authMode==='login'?await sb.auth.signInWithPassword({email,password}):await sb.auth.signUp({email,password});if(res.error)throw res.error;if(authMode==='register'&&!res.data.session){msg.className='auth-ok';msg.textContent='注册成功！请查收验证邮件后登录。';btn.disabled=false;btn.textContent='注册'}}catch(e){msg.className='auth-err';msg.textContent=e.message==='Invalid login credentials'?'邮箱或密码错误':e.message;btn.disabled=false;btn.textContent=authMode==='login'?'登录':'注册'}}
-async function doLogout(){await sb.auth.signOut();currentUser=null;cloudLoadOk=false;syncEpoch++;dataReady=dirty=loadWarned=false;cloudAt=dirtyAt='';syncLock=Promise.resolve();clearTimeout(syncTimer);clearTimeout(retryTimer);retryDelay=0;warnedFail=false;lastShownNums.clear();data={accounts:[],balances:{},records:[],budget:0,recurringBills:[],categoryBudgets:{}};document.getElementById('appWrap').classList.remove('visible');const _bg2=document.getElementById('appBg');if(_bg2)_bg2.style.display='none';document.getElementById('authWrap').style.display='flex';document.getElementById('authEmail').value='';document.getElementById('authPassword').value='';switchAuthTab('login')}
+async function doLogout(){await sb.auth.signOut();currentUser=null;cloudLoadOk=false;syncEpoch++;dataReady=dirty=loadWarned=false;cloudVer=cloudBase=lastTry=null;syncLock=Promise.resolve();clearTimeout(syncTimer);clearTimeout(retryTimer);retryDelay=0;warnedFail=false;lastShownNums.clear();data={accounts:[],balances:{},records:[],budget:0,recurringBills:[],categoryBudgets:{}};document.getElementById('appWrap').classList.remove('visible');const _bg2=document.getElementById('appBg');if(_bg2)_bg2.style.display='none';document.getElementById('authWrap').style.display='flex';document.getElementById('authEmail').value='';document.getElementById('authPassword').value='';switchAuthTab('login')}
 async function enterApp(user){currentUser=user;document.getElementById('authWrap').style.display='none';document.getElementById('appWrap').classList.add('visible');const _bg=document.getElementById('appBg');if(_bg)_bg.style.display='block';document.getElementById('userEmail').textContent=user.email;setTimeout(()=>{const el=document.getElementById('settingsEmail');if(el)el.textContent=user.email},100);document.getElementById('txDate').value=localDateStr();document.getElementById('moveTxDate').value=localDateStr();activeMonth=localYM();activeYear=new Date().getFullYear();const months=['一','二','三','四','五','六','七','八','九','十','十一','十二'];document.getElementById('monthBadge').textContent=months[new Date().getMonth()]+'月';selectedCat='';await loadFromCloud();await loadFxRates();refreshAllUI();renderOverview();renderAddPage();renderRecurringDue();const aiBox=document.getElementById('aiBox');if(aiBox)aiBox.style.display='block'}
 function initSupabase(){if(typeof supabase!=='undefined'){sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON);sb.auth.onAuthStateChange((event,session)=>{if(session?.user)enterApp(session.user);else{document.getElementById('appWrap').classList.remove('visible');document.getElementById('authWrap').style.display='flex'}})}else{if(!initSupabase._c)initSupabase._c=0;initSupabase._c++;if(initSupabase._c<30)setTimeout(initSupabase,500);else console.warn('Supabase CDN 加载超时')}}
 window.addEventListener('load',initSupabase);
