@@ -1345,6 +1345,17 @@ button.pl-item:hover{background:var(--sel)}
   #walletCaps .wcap{flex:none}
 }
 
+/* ===== 有人会还我 ===== */
+.label-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.owe-link{border:none;background:none;padding:4px 0;margin:-4px 0 4px;color:var(--gold-t);font:500 13px var(--font);cursor:pointer}
+.owe-off{display:block;margin:12px auto 0;min-height:32px;color:var(--ink3)}
+#normalForm>.loan-field{order:1}
+.owe-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.owe-quick{display:flex;gap:8px;margin-top:8px}
+.owe-quick button{flex:none;min-height:32px;padding:4px 12px;border:none;border-radius:999px;background:var(--surface);color:var(--ink);font:500 13px var(--font);cursor:pointer}
+.owe-hint{margin-top:8px;font-size:13px;color:var(--ink2);min-height:1.4em}
+@media(max-width:768px){.owe-quick button{min-height:36px;padding:6px 14px}.owe-link{min-height:32px}}
+
 /* ===== 全局减少动画偏好 ===== */
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
@@ -1435,7 +1446,7 @@ button.pl-item:hover{background:var(--sel)}
           <div id="recurringDueList"></div>
         </div>
         <div class="loan-alert" id="loanAlert" style="display:none">
-          <div class="loan-alert-head"><div class="loan-alert-title">借出未还</div><div class="loan-alert-total" id="loanAlertTotal"></div></div>
+          <div class="loan-alert-head"><div class="loan-alert-title">待收回</div><div class="loan-alert-total" id="loanAlertTotal"></div></div>
           <div id="loanList"></div>
         </div>
         <div class="trend-card">
@@ -1479,11 +1490,11 @@ button.pl-item:hover{background:var(--sel)}
           </div>
         </div>
               <div id="normalForm">
-                <div class="form-group"><label class="form-label">金额</label><div class="amount-wrap has-calc"><span class="amount-sym" id="amountSym">¥</span><input type="text" inputmode="decimal" id="amount" placeholder="0.00" oninput="sanitizeExpr(this)"><span class="amt-eq" aria-live="polite"></span><button type="button" class="calc-btn-inline" onclick="openCalc('amount')" aria-label="计算器"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h.01M12 18.5h.01"/></svg></button></div></div>
+                <div class="form-group"><div class="label-row"><label class="form-label" for="amount">金额</label><button type="button" class="owe-link" id="oweToggle" aria-pressed="false" onclick="toggleOwe('add')">有人会还我</button></div><div class="amount-wrap has-calc"><span class="amount-sym" id="amountSym">¥</span><input type="text" inputmode="decimal" id="amount" placeholder="0.00" oninput="sanitizeExpr(this)"><span class="amt-eq" aria-live="polite"></span><button type="button" class="calc-btn-inline" onclick="openCalc('amount')" aria-label="计算器"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h.01M12 18.5h.01"/></svg></button></div></div>
                 <div class="cat-grid-label">分类</div>
                 <div class="cat-grid" id="catGrid"></div>
                 <div class="sub-grid" id="subGrid" style="display:none"></div>
-                <div class="loan-field" id="loanField" style="display:none"><label class="form-label">借给谁？</label><input type="text" id="borrower" placeholder="请输入..."></div>
+                <div class="loan-field" id="loanField" style="display:none"><div class="owe-row"><div><label class="form-label" for="borrower">谁会还</label><input type="text" id="borrower" placeholder="如 小王、房东、公司"></div><div><label class="form-label" for="oweAmt">会还多少</label><input type="text" inputmode="decimal" id="oweAmt" placeholder="全部" oninput="sanitizeAmt(this);renderOwe('add')"></div></div><div class="owe-quick"><button type="button" onclick="setOweShare('add',1)">全部</button><button type="button" onclick="setOweShare('add',1/2)">一半</button><button type="button" onclick="setOweShare('add',2/3)">2/3</button><button type="button" onclick="setOweShare('add',3/4)">3/4</button></div><div class="owe-hint" id="oweHint" aria-live="polite"></div></div>
                 <div class="note-field" id="noteField"><label class="form-label">备注</label><input type="text" id="noteText" oninput="onNoteInput()" placeholder="可选，如餐厅名称、和谁一起..."></div>
                 <label class="form-label">账户</label>
                 <div class="form-wcaps" id="walletCaps"></div>
@@ -1680,6 +1691,7 @@ button.pl-item:hover{background:var(--sel)}
         <button class="modal-save-btn" onclick="confirmRepay()">确认还款</button>
         <button class="modal-save-btn ai-reset-btn" onclick="closeRepayModal()">取消</button>
       </div>
+      <button type="button" class="owe-link owe-off" onclick="writeOffLoan()">剩下的不还了，算我花的</button>
     </div>
   </div>
 </div>
@@ -1716,9 +1728,9 @@ button.pl-item:hover{background:var(--sel)}
     <div class="modal-head"><div><div class="modal-title">编辑记录</div><div class="modal-sub">修改后点击保存</div></div><button class="modal-close" onclick="closeEditModal()" aria-label="关闭"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="modal-body">
       <div class="edit-type-toggle"><button class="edit-type-btn exp-active" id="editBtnExp" onclick="setEditType('expense')">支出</button><button class="edit-type-btn" id="editBtnInc" onclick="setEditType('income')">收入</button></div>
-      <div class="edit-field"><label class="edit-label">金额</label><div class="amount-wrap has-calc"><span class="amount-sym" id="editAmtSym">¥</span><input type="number" id="editAmt" min="0.01" step="0.01" style="padding-left:38px;font-size:17px;font-weight:600"><button type="button" class="calc-btn-inline" onclick="openCalc('editAmt')" aria-label="计算器"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h.01M12 18.5h.01"/></svg></button></div></div>
+      <div class="edit-field"><div class="label-row"><label class="edit-label" for="editAmt">金额</label><button type="button" class="owe-link" id="editOweToggle" aria-pressed="false" onclick="toggleOwe('edit')">有人会还我</button></div><div class="amount-wrap has-calc"><span class="amount-sym" id="editAmtSym">¥</span><input type="number" id="editAmt" min="0.01" step="0.01" style="padding-left:38px;font-size:17px;font-weight:600"><button type="button" class="calc-btn-inline" onclick="openCalc('editAmt')" aria-label="计算器"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h.01M12 18.5h.01"/></svg></button></div></div>
       <div class="edit-field"><label class="edit-label">选择分类</label><div class="cat-grid" id="editCatGrid" style="grid-template-columns:repeat(3,1fr)"></div><div class="sub-grid" id="editSubGrid" style="display:none"></div></div>
-      <div class="loan-field" id="editLoanField" style="display:none;margin-bottom:13px"><label class="form-label">借给谁？</label><input type="text" id="editBorrower"></div>
+      <div class="loan-field" id="editLoanField" style="display:none;margin-bottom:13px"><div class="owe-row"><div><label class="form-label" for="editBorrower">谁会还</label><input type="text" id="editBorrower" placeholder="如 小王、房东、公司"></div><div><label class="form-label" for="editOweAmt">会还多少</label><input type="text" inputmode="decimal" id="editOweAmt" placeholder="全部" oninput="sanitizeAmt(this);renderOwe('edit')"></div></div><div class="owe-quick"><button type="button" onclick="setOweShare('edit',1)">全部</button><button type="button" onclick="setOweShare('edit',1/2)">一半</button><button type="button" onclick="setOweShare('edit',2/3)">2/3</button><button type="button" onclick="setOweShare('edit',3/4)">3/4</button></div><div class="owe-hint" id="editOweHint" aria-live="polite"></div></div>
       <div class="edit-field" id="editNoteFieldWrap" style="display:none"><label class="edit-label">备注</label><input type="text" id="editNote"></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:13px">
         <div><label class="edit-label">账户</label><select id="editWallet" onchange="updateAmtSym('editWallet','editAmtSym')"></select></div>
@@ -2033,11 +2045,19 @@ let fxRates={CNY:1},fxDate='',fxReady=false;
 const FX_CACHE_KEY='fx_rates_cache';
 function recCur(r){return getAccount(r.wallet)?.currency||'CNY'}
 /* 一笔记录折合人民币；汇率未知返回 null（调用方需按"未折算"处理，绝不瞎猜） */
+/* 收支口径（作者 2026-12-26 确认）：一笔钱里真正算我自己花的 / 挣的部分，只用于统计，余额永远按 r.amt。
+   支出：别人会还的那部分（owe，不写 = 全部）不算；收入：别人还回来的不算 */
+function loanOwe(r){return r.owe??r.amt}
+function isRepay(r){return r.type==='income'&&(!!r.repayOf||(r.desc==='资金流转'&&/ 已还款$/.test(r.note||'')))}   /* 后半句认 10 月以前没有 repayOf 的老还款 */
+function myAmt(r){
+  if(r.type==='expense')return r.loan?Math.max(0,Math.round((r.amt-loanOwe(r))*100)/100):r.amt;
+  return isRepay(r)?0:r.amt;
+}
 function cnyOf(r){
-  const cur=recCur(r);
-  if(cur==='CNY')return r.amt;
+  const cur=recCur(r),amt=myAmt(r);
+  if(cur==='CNY'||!amt)return amt;
   const rate=(r.fx!=null&&r.fx>0)?r.fx:fxRates[cur];
-  return (rate>0)?r.amt*rate:null;
+  return (rate>0)?amt*rate:null;
 }
 function sumCny(recs){return recs.reduce((s,r)=>{const v=cnyOf(r);return s+(v==null?0:v)},0)}
 function unconvertedCount(recs){return recs.filter(r=>cnyOf(r)==null).length}
@@ -2687,7 +2707,7 @@ function renderCatGrid(){
   const common=new Set(commonCats(curType)),fold=common.size<cats.length&&!catExpanded;
   el.innerHTML=cats.map(cat=>{const m=getCatMeta(cat);const active=selectedCat===cat;const hide=fold&&!active&&!common.has(cat);return`<button type="button" class="cat-item${active?' selected':''}${hide?' cat-fold':''}${cat.length>3?' cat-long':''}" aria-pressed="${active}" onclick="selectCat('${cat}')" style="${catBtnStyle(m,active)}"><div class="cat-icon-circle" style="${catIconStyle(m,active)}">${catSvg(cat)}</div><span class="cat-name">${cat}</span></button>`}).join('')
     +(fold?'<button type="button" class="cat-more" onclick="catExpanded=true;renderCatGrid()">更多</button>':'');
-  document.getElementById('loanField').style.display=(curType==='expense'&&selectedCat==='资金流转')?'block':'none';
+  renderOwe('add');
   renderSubGrid();
 }
 /* 选中一级后就地展开二级：再点一次取消；不选照样能保存 */
@@ -2707,12 +2727,12 @@ function keepFocus(sel,draw){const had=document.activeElement?.closest(sel+' but
 function selectSub(s){subTouched=true;selectedSub=selectedSub===s?'':s;keepFocus('#subGrid',renderSubGrid)}
 function onNoteInput(){if(subTouched||!selectedCat)return;const g=guessSub(curType,selectedCat,document.getElementById('noteText').value);if(g!==selectedSub){selectedSub=g;renderSubGrid()}}
 function selectCat(cat){if(cat!==selectedCat){subTouched=false;selectedSub=guessSub(curType,cat,document.getElementById('noteText').value)}selectedCat=cat;keepFocus('#catGrid',renderCatGrid)}
-function renderEditCatGrid(){const cats=CATS[editType]||[];const el=document.getElementById('editCatGrid');if(!el)return;el.innerHTML=cats.map(cat=>{const m=getCatMeta(cat);const active=editSelectedCat===cat;return`<button class="cat-item${active?' selected':''}" onclick="selectEditCat('${cat}')" style="${catBtnStyle(m,active)}"><div class="cat-icon-circle" style="${catIconStyle(m,active)}">${catSvg(cat)}</div><span class="cat-name">${cat}</span></button>`}).join('');document.getElementById('editLoanField').style.display=(editType==='expense'&&editSelectedCat==='资金流转')?'block':'none';document.getElementById('editNoteFieldWrap').style.display=editSelectedCat?'block':'none';const sg=document.getElementById('editSubGrid'),show=subsFor(editType,editSelectedCat).length>0;sg.style.display=show?'flex':'none';sg.innerHTML=show?subChipsHTML(editType,editSelectedCat,editSelectedSub,'selectEditSub','可不选'):''}
+function renderEditCatGrid(){const cats=CATS[editType]||[];const el=document.getElementById('editCatGrid');if(!el)return;el.innerHTML=cats.map(cat=>{const m=getCatMeta(cat);const active=editSelectedCat===cat;return`<button class="cat-item${active?' selected':''}" onclick="selectEditCat('${cat}')" style="${catBtnStyle(m,active)}"><div class="cat-icon-circle" style="${catIconStyle(m,active)}">${catSvg(cat)}</div><span class="cat-name">${cat}</span></button>`}).join('');renderOwe('edit');document.getElementById('editNoteFieldWrap').style.display=editSelectedCat?'block':'none';const sg=document.getElementById('editSubGrid'),show=subsFor(editType,editSelectedCat).length>0;sg.style.display=show?'flex':'none';sg.innerHTML=show?subChipsHTML(editType,editSelectedCat,editSelectedSub,'selectEditSub','可不选'):''}
 function selectEditSub(s){editSelectedSub=editSelectedSub===s?'':s;renderEditCatGrid()}
 function selectEditCat(cat){if(cat!==editSelectedCat)editSelectedSub=guessSub(editType,cat,document.getElementById('editNote').value);editSelectedCat=cat;renderEditCatGrid()}
 
 /* ===== 新增记录 ===== */
-function addRecord(){if(notReady()||qlBlocked())return;if(curType!=='expense'&&curType!=='income'){showToast('请先切到支出或收入','err');return}settleAmt('amount');const amt=parseFloat(document.getElementById('amount').value);if(!amt||amt<=0){showToast('请输入有效金额','err');return}if(!selectedCat){showToast(matchMedia('(hover:hover)').matches?'选个分类：按 1–9，或点一下':'选个分类','warn');document.querySelector('#catGrid .cat-item')?.focus();return}const wallet=document.getElementById('wallet').value;const date=document.getElementById('txDate').value||localDateStr();const borrower=document.getElementById('borrower').value.trim();const note=document.getElementById('noteText').value.trim();let actualWallet=wallet,redirected=false;if(curType==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){showToast(res.msg,'err');return}actualWallet=res.actualWallet;redirected=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}const isLoan=curType==='expense'&&selectedCat==='资金流转'&&borrower!=='';data.records.unshift({id:Date.now(),type:curType,amt,desc:selectedCat,...(selectedSub?{sub:selectedSub}:{}),wallet:actualWallet,date,fx:fxForWallet(actualWallet),...(note?{note}:{}),...(redirected?{redirected:true}:{}),...(isLoan?{loan:true,borrower,loanStatus:'pending'}:{})});markJustAdded([data.records[0].id]);debouncedSync();document.getElementById('amount').value='';afterAiFilledSave();document.getElementById('borrower').value='';document.getElementById('noteText').value='';selectedCat='';catExpanded=false;renderCatGrid();const accName=getAccount(actualWallet)?.name||'未知';const detail=`${fmtAmt(actualWallet,amt)} · ${data.records[0].desc} · ${accName} → 余 ${fmtCur(getAccount(actualWallet)?.currency||'CNY',data.balances[actualWallet]||0)}`;let msg=redirected?`✓ ${detail}（钱包余额不足，已从${accName}扣）`:isLoan?`✓ ${detail}，待 ${borrower} 还款`:`✓ ${detail}`;showToast(msg);renderOverview();renderAddPage();document.getElementById('amount').focus();quickLineDone()}
+function addRecord(){if(notReady()||qlBlocked())return;if(curType!=='expense'&&curType!=='income'){showToast('请先切到支出或收入','err');return}settleAmt('amount');const amt=parseFloat(document.getElementById('amount').value);if(!amt||amt<=0){showToast('请输入有效金额','err');return}if(!selectedCat){showToast(matchMedia('(hover:hover)').matches?'选个分类：按 1–9，或点一下':'选个分类','warn');document.querySelector('#catGrid .cat-item')?.focus();return}const ow=readOwe('add',amt);if(ow?.err){oweError(ow);return}const wallet=document.getElementById('wallet').value;const date=document.getElementById('txDate').value||localDateStr();const note=document.getElementById('noteText').value.trim();let actualWallet=wallet,redirected=false;if(curType==='expense'){const res=deductExpense(wallet,amt);if(!res.ok){showToast(res.msg,'err');return}actualWallet=res.actualWallet;redirected=res.redirected}else{data.balances[wallet]=(data.balances[wallet]||0)+amt}data.records.unshift({id:Date.now(),type:curType,amt,desc:selectedCat,...(selectedSub?{sub:selectedSub}:{}),wallet:actualWallet,date,fx:fxForWallet(actualWallet),...(note?{note}:{}),...(redirected?{redirected:true}:{}),...(ow?ow.fields:{})});markJustAdded([data.records[0].id]);debouncedSync();document.getElementById('amount').value='';afterAiFilledSave();resetOwe('add');document.getElementById('noteText').value='';selectedCat='';catExpanded=false;renderCatGrid();const accName=getAccount(actualWallet)?.name||'未知';const detail=`${fmtAmt(actualWallet,amt)} · ${data.records[0].desc} · ${accName} → 余 ${fmtCur(getAccount(actualWallet)?.currency||'CNY',data.balances[actualWallet]||0)}`;let msg=redirected?`✓ ${detail}（钱包余额不足，已从${accName}扣）`:ow?`✓ ${detail}，待 ${ow.who} 还 ${fmtAmt(actualWallet,ow.owe)}`:`✓ ${detail}`;showToast(msg);renderOverview();renderAddPage();document.getElementById('amount').focus();quickLineDone()}
 function addMoveRecord(){if(notReady())return;settleAmt('moveAmt');const amt=parseFloat(document.getElementById('moveAmt').value);const from=document.getElementById('moveFrom').value;const to=document.getElementById('moveTo').value;const date=document.getElementById('moveTxDate').value||localDateStr();if(!amt||amt<=0){showToast('请输入有效金额','err');return}if(from===to){showToast('转出和转入账户不能相同','err');return}const fromAcc=getAccount(from),toAcc=getAccount(to);if(!fromAcc||!toAcc){showToast('账户不存在','err');return}if(fromAcc.currency!==toAcc.currency){showToast('不能跨币种挪钱','err');return}if((data.balances[from]||0)<amt){showToast(`${fromAcc.name}余额不足（${fmtCur(fromAcc.currency,data.balances[from])}）`,'err');return}data.balances[from]-=amt;data.balances[to]=(data.balances[to]||0)+amt;data.records.unshift({id:Date.now(),type:'transfer',amt,fromWallet:from,toWallet:to,wallet:from,date,note:`${fromAcc.name}挪至${toAcc.name}`});markJustAdded([data.records[0].id]);debouncedSync();document.getElementById('moveAmt').value='';showToast(`✓ 已将 ${fmtCur(fromAcc.currency,amt)} 从${fromAcc.name}挪至${toAcc.name}`);renderOverview();accMoveHint=true;renderAddPage();accMoveHint=false;flyMoney(from,to,fmtCur(fromAcc.currency,amt));document.getElementById('moveAmt').focus()}
 
 /* ===== 全局点击委托 ===== */
@@ -2757,21 +2777,67 @@ function deleteRecord(id){
   });
 }
 /* ===== 借出还款（支持分次） =====
-   每笔还款是一条 income 记录，用 repayOf 指回借出记录；剩余未还 = 借出额 − 关联还款之和。
+   每笔还款是一条 income 记录，用 repayOf 指回借出记录；剩余未还 = 会还的金额（owe，不写 = 全额）− 关联还款之和。
+   借出、垫付、押金、待报销是同一回事：这笔钱里有一部分会回来。
    不存冗余的「已还金额」，删除/编辑还款记录后用 syncLoanStatus 重算状态即可保持一致。 */
 function loanRepaidAmt(loan){return data.records.reduce((s,x)=>x.repayOf===loan.id&&x.type==='income'?s+x.amt:s,0)}
-function loanRemain(loan){return Math.max(0,Math.round((loan.amt-loanRepaidAmt(loan))*100)/100)}
+function loanRemain(loan){return Math.max(0,Math.round((loanOwe(loan)-loanRepaidAmt(loan))*100)/100)}
 function syncLoanStatus(loanId){const l=data.records.find(x=>x.id===loanId&&x.loan);if(!l)return;l.loanStatus=loanRemain(l)<=0?'repaid':'pending'}
+/* 录入 / 编辑里的「有人会还我」。选了「资金流转」自动展开，那里填了名字才算借出（沿用老规矩） */
+const OWE={add:{who:'borrower',owe:'oweAmt',box:'loanField',btn:'oweToggle',hint:'oweHint',amt:'amount',wallet:'wallet'},edit:{who:'editBorrower',owe:'editOweAmt',box:'editLoanField',btn:'editOweToggle',hint:'editOweHint',amt:'editAmt',wallet:'editWallet'}};
+const oweOn={add:false,edit:false};
+function oweCtx(k){return k==='add'?{type:curType,cat:selectedCat}:{type:editType,cat:editSelectedCat}}
+function amtNow(id){const e=closeParens(document.getElementById(id).value);return(/[+\-×÷]/.test(e)?calcEval(e):parseFloat(e))||0}
+function renderOwe(k){
+  const o=OWE[k],$=id=>document.getElementById(id),{type,cat}=oweCtx(k),lend=cat==='资金流转',show=type==='expense'&&(oweOn[k]||lend);
+  $(o.box).style.display=show?'block':'none';
+  const btn=$(o.btn);btn.style.display=type==='expense'&&!lend?'':'none';btn.textContent=oweOn[k]?'不用还我':'有人会还我';btn.setAttribute('aria-pressed',oweOn[k]);
+  if(!show)return;
+  $(o.box).querySelector('label').textContent=lend?'借给谁':'谁会还';
+  const amt=amtNow(o.amt),owe=parseFloat($(o.owe).value)||amt,w=$(o.wallet).value;
+  $(o.hint).textContent=lend&&!oweOn[k]&&!$(o.who).value.trim()?'填了名字才记为借出，不填就算支出':!amt?'':owe>amt+.001?'会还的不能超过这笔金额':owe>=amt-.001?'全部会还回来，不算支出':`自己 ${fmtAmt(w,amt-owe)} 算支出，${fmtAmt(w,owe)} 等对方还`;
+}
+function toggleOwe(k){oweOn[k]=!oweOn[k];if(!oweOn[k]){document.getElementById(OWE[k].who).value='';document.getElementById(OWE[k].owe).value=''}renderOwe(k);if(oweOn[k])document.getElementById(OWE[k].who).focus()}
+function setOweShare(k,ratio){const a=amtNow(OWE[k].amt);if(!a){showToast('先填金额','warn');document.getElementById(OWE[k].amt).focus();return}document.getElementById(OWE[k].owe).value=ratio===1?'':String(Math.round(a*ratio*100)/100);renderOwe(k)}
+function resetOwe(k){oweOn[k]=false;document.getElementById(OWE[k].who).value='';document.getElementById(OWE[k].owe).value='';renderOwe(k)}
+/* 读出这笔的「会还」信息：null = 没人会还；err = 填得不对（只看不改，调用方要在动余额之前检查） */
+function readOwe(k,amt){
+  const o=OWE[k],{type,cat}=oweCtx(k),who=document.getElementById(o.who).value.trim(),txt=document.getElementById(o.owe).value.trim();
+  if(type!=='expense'||!(oweOn[k]||(cat==='资金流转'&&(who||txt))))return null;
+  if(!who)return{err:'填一下谁会还',id:o.who};
+  const owe=txt?Math.round(parseFloat(txt)*100)/100:amt;
+  if(!(owe>0)||owe>amt+.001)return{err:'会还的金额要大于 0，且不超过这笔金额',id:o.owe};
+  return{owe,who,fields:{loan:true,borrower:who,loanStatus:'pending',...(owe<amt-.001?{owe}:{})}};
+}
+function oweError(x){showToast(x.err,'err');document.getElementById(x.id).focus()}
+document.addEventListener('DOMContentLoaded',()=>{['add','edit'].forEach(k=>[OWE[k].amt,OWE[k].who].forEach(id=>document.getElementById(id).addEventListener('input',()=>renderOwe(k))))});
+/* 剩下的不还了：没还的部分变回自己的支出（只改统计口径，余额早就扣过了，不动） */
+function writeOffLoan(){
+  const r=data.records.find(x=>x.id===repayLoanId&&x.loan);if(!r)return;
+  const left=loanRemain(r),paid=loanRepaidAmt(r),before={loan:r.loan,borrower:r.borrower,loanStatus:r.loanStatus,owe:r.owe,note:r.note};
+  if(paid>0){r.owe=paid;r.loanStatus='repaid'}
+  else{if(!r.note)r.note=`${r.borrower} 没还`;delete r.loan;delete r.borrower;delete r.loanStatus;delete r.owe}
+  const done=()=>{debouncedSync();renderOverview();renderRecords();renderAddPage();refreshCardDetail()};
+  closeRepayModal();done();
+  showUndoToast(`${fmtAmt(r.wallet,left)} 已算成自己的支出`,()=>{const x=data.records.find(y=>y.id===r.id);if(!x)return;Object.assign(x,before);Object.keys(before).forEach(f=>x[f]===undefined&&delete x[f]);done();showToast('已恢复')});
+}
 let repayLoanId=null;
-function openRepayModal(id){const r=data.records.find(x=>x.id===id&&x.loan);if(!r)return;repayLoanId=id;const acc=getAccount(r.wallet);const remain=loanRemain(r),repaid=loanRepaidAmt(r);document.getElementById('repaySub').textContent=`${r.borrower} · 支持分次还，金额可改`;document.getElementById('repayInfo').innerHTML=`借出 <b>${fmtAmt(r.wallet,r.amt)}</b>${repaid>0?` · 已还 <b>${fmtAmt(r.wallet,repaid)}</b>`:''}<br>剩余未还 <b>${fmtAmt(r.wallet,remain)}</b> · 还入 ${esc(acc?.name||'未知')}`;const half=Math.round(remain/2*100)/100;document.getElementById('repayQuick').innerHTML=`<button type="button" class="qa-chip" onclick="setRepayAmt(${remain})">全部还清 ${fmtAmt(r.wallet,remain)}</button>`+(half>0&&half<remain?`<button type="button" class="qa-chip" onclick="setRepayAmt(${half})">一半 ${fmtAmt(r.wallet,half)}</button>`:'');document.getElementById('repayAmtSym').textContent=acc?curSym(acc.currency):'¥';document.getElementById('repayAmt').value=remain.toFixed(2);document.getElementById('repayDate').value=localDateStr();document.getElementById('repayModal').style.display='flex';const inp=document.getElementById('repayAmt');setTimeout(()=>{inp.focus();inp.select()},50)}
+function openRepayModal(id){const r=data.records.find(x=>x.id===id&&x.loan);if(!r)return;repayLoanId=id;const acc=getAccount(r.wallet);const remain=loanRemain(r),repaid=loanRepaidAmt(r);document.getElementById('repaySub').textContent=`${r.borrower} · 支持分次还，金额可改`;document.getElementById('repayInfo').innerHTML=`${r.desc==='资金流转'?'借出':'会还'} <b>${fmtAmt(r.wallet,loanOwe(r))}</b>${repaid>0?` · 已还 <b>${fmtAmt(r.wallet,repaid)}</b>`:''}<br>剩余未还 <b>${fmtAmt(r.wallet,remain)}</b> · 还入 ${esc(acc?.name||'未知')}`;const half=Math.round(remain/2*100)/100;document.getElementById('repayQuick').innerHTML=`<button type="button" class="qa-chip" onclick="setRepayAmt(${remain})">全部还清 ${fmtAmt(r.wallet,remain)}</button>`+(half>0&&half<remain?`<button type="button" class="qa-chip" onclick="setRepayAmt(${half})">一半 ${fmtAmt(r.wallet,half)}</button>`:'');document.getElementById('repayAmtSym').textContent=acc?curSym(acc.currency):'¥';document.getElementById('repayAmt').value=remain.toFixed(2);document.getElementById('repayDate').value=localDateStr();document.getElementById('repayModal').style.display='flex';const inp=document.getElementById('repayAmt');setTimeout(()=>{inp.focus();inp.select()},50)}
 function setRepayAmt(v){const inp=document.getElementById('repayAmt');inp.value=Number(v).toFixed(2);inp.focus()}
 function closeRepayModal(e){if(!e||e.target===document.getElementById('repayModal')){document.getElementById('repayModal').style.display='none';repayLoanId=null}}
 function confirmRepay(){const r=data.records.find(x=>x.id===repayLoanId&&x.loan);if(!r){closeRepayModal();return}const amt=Math.round(parseFloat(document.getElementById('repayAmt').value)*100)/100;if(!amt||amt<=0){showToast('请输入有效金额','err');return}const remain=loanRemain(r);if(amt>remain+0.001){showToast(`超过剩余未还 ${fmtAmt(r.wallet,remain)}`,'err');return}const date=document.getElementById('repayDate').value||localDateStr();const left=Math.round((remain-amt)*100)/100;data.balances[r.wallet]=(data.balances[r.wallet]||0)+amt;data.records.unshift({id:Date.now(),type:'income',amt,desc:'资金流转',wallet:r.wallet,date,fx:fxForWallet(r.wallet),note:left>0?`${r.borrower} 还款（剩 ${fmtAmt(r.wallet,left)}）`:`${r.borrower} 已还款`,repayOf:r.id});syncLoanStatus(r.id);markJustAdded([data.records[0].id]);debouncedSync();closeRepayModal();renderOverview();renderRecords();renderAddPage();showToast(left>0?`✓ 已记 ${r.borrower} 还款，剩 ${fmtAmt(r.wallet,left)}`:`✓ ${r.borrower} 已全部还清`)}
 
 /* ===== 编辑 ===== */
-function openEditModal(id){const r=data.records.find(x=>x.id===id);if(!r||r.type==='transfer')return;editingId=id;editType=r.type;editSelectedCat=r.desc||'';editSelectedSub=subOf(r);setEditType(r.type);document.getElementById('editAmt').value=r.amt;document.getElementById('editBorrower').value=r.borrower||'';document.getElementById('editNote').value=r.note||'';fillSelect(document.getElementById('editWallet'),r.wallet);document.getElementById('editDate').value=r.date||localDateStr();updateAmtSym('editWallet','editAmtSym');const _em=document.getElementById('editModal');_em.style.display='flex';_em.querySelector('.modal').style.viewTransitionName='morph-target'}
+function openEditModal(id){const r=data.records.find(x=>x.id===id);if(!r||r.type==='transfer')return;editingId=id;editType=r.type;editSelectedCat=r.desc||'';editSelectedSub=subOf(r);setEditType(r.type);document.getElementById('editAmt').value=r.amt;document.getElementById('editBorrower').value=r.borrower||'';document.getElementById('editOweAmt').value=r.owe??'';oweOn.edit=!!r.loan&&r.desc!=='资金流转';document.getElementById('editNote').value=r.note||'';fillSelect(document.getElementById('editWallet'),r.wallet);document.getElementById('editDate').value=r.date||localDateStr();updateAmtSym('editWallet','editAmtSym');renderOwe('edit');const _em=document.getElementById('editModal');_em.style.display='flex';_em.querySelector('.modal').style.viewTransitionName='morph-target'}
 function setEditType(t){editType=t;document.getElementById('editBtnExp').className='edit-type-btn'+(t==='expense'?' exp-active':'');document.getElementById('editBtnInc').className='edit-type-btn'+(t==='income'?' inc-active':'');renderEditCatGrid()}
-function saveEdit(){const r=data.records.find(x=>x.id===editingId);if(!r)return;const newAmt=parseFloat(document.getElementById('editAmt').value);if(!newAmt||newAmt<=0){showToast('请输入有效金额','err');return}if(!editSelectedCat){showToast('请选择分类','err');return}const newWallet=document.getElementById('editWallet').value;const newDate=document.getElementById('editDate').value||localDateStr();const newNote=document.getElementById('editNote').value.trim();const newBorrower=document.getElementById('editBorrower').value.trim();if(r.type==='expense')data.balances[r.wallet]=(data.balances[r.wallet]||0)+r.amt;else if(r.type==='income')data.balances[r.wallet]=(data.balances[r.wallet]||0)-r.amt;let actualWallet=newWallet,redirected=false;
+function saveEdit(){const r=data.records.find(x=>x.id===editingId);if(!r)return;const newAmt=parseFloat(document.getElementById('editAmt').value);if(!newAmt||newAmt<=0){showToast('请输入有效金额','err');return}if(!editSelectedCat){showToast('请选择分类','err');return}const newWallet=document.getElementById('editWallet').value;const newDate=document.getElementById('editDate').value||localDateStr();const newNote=document.getElementById('editNote').value.trim();
+  /* 「会还我」的检查都放在动余额之前 */
+  const ow=readOwe('edit',newAmt);if(ow?.err){oweError(ow);return}
+  const paid=loanRepaidAmt(r),hasPaid=!!r.loan&&data.records.some(x=>x.repayOf===r.id);
+  if(hasPaid&&!ow){showToast('已经有还款记录，先删掉还款才能取消','err');return}
+  if(hasPaid&&ow.owe<paid-.001){showToast(`对方已经还了 ${fmtAmt(r.wallet,paid)}，会还的不能更少`,'err');return}
+  if(hasPaid&&getAccount(newWallet)?.currency!==recCur(r)){showToast('已经有还款记录，不能换到别的币种的账户','err');return}
+  if(r.type==='expense')data.balances[r.wallet]=(data.balances[r.wallet]||0)+r.amt;else if(r.type==='income')data.balances[r.wallet]=(data.balances[r.wallet]||0)-r.amt;let actualWallet=newWallet,redirected=false;
     if(editType==='expense'){
   const res=deductExpense(newWallet,newAmt);
 
@@ -2791,7 +2857,7 @@ function saveEdit(){const r=data.records.find(x=>x.id===editingId);if(!r)return;
   redirected=res.redirected;
 }else{
   data.balances[newWallet]=(data.balances[newWallet]||0)+newAmt;
-}const isLoan=editType==='expense'&&editSelectedCat==='资金流转'&&newBorrower!=='';Object.assign(r,{type:editType,amt:newAmt,desc:editSelectedCat,sub:subsFor(editType,editSelectedCat).includes(editSelectedSub)?editSelectedSub:undefined,wallet:actualWallet,date:newDate,...(newNote?{note:newNote}:{note:undefined}),...(redirected?{redirected:true}:{redirected:undefined}),...(isLoan?{loan:true,borrower:newBorrower,loanStatus:'pending'}:{loan:undefined,borrower:undefined,loanStatus:undefined})});Object.keys(r).forEach(k=>r[k]===undefined&&delete r[k]);if(r.repayOf)syncLoanStatus(r.repayOf);if(r.loan&&data.records.some(x=>x.repayOf===r.id))syncLoanStatus(r.id);markJustAdded([r.id]);debouncedSync();closeEditModal();renderOverview();renderRecords();renderAddPage();refreshCardDetail();showToast('✓ 已保存修改')}
+}const loanStatus=r.loan&&!hasPaid?r.loanStatus:'pending';Object.assign(r,{type:editType,amt:newAmt,desc:editSelectedCat,sub:subsFor(editType,editSelectedCat).includes(editSelectedSub)?editSelectedSub:undefined,wallet:actualWallet,date:newDate,...(newNote?{note:newNote}:{note:undefined}),...(redirected?{redirected:true}:{redirected:undefined}),...(ow?{owe:undefined,...ow.fields,loanStatus}:{loan:undefined,borrower:undefined,loanStatus:undefined,owe:undefined})});Object.keys(r).forEach(k=>r[k]===undefined&&delete r[k]);if(r.repayOf)syncLoanStatus(r.repayOf);if(r.loan&&data.records.some(x=>x.repayOf===r.id))syncLoanStatus(r.id);markJustAdded([r.id]);debouncedSync();closeEditModal();renderOverview();renderRecords();renderAddPage();refreshCardDetail();showToast('✓ 已保存修改')}
 function closeEditModal(e){if(!e||e.target===document.getElementById('editModal')){const m=document.querySelector('#editModal .modal');if(m)m.style.viewTransitionName='';document.getElementById('editModal').style.display='none'}}
 /* 中文输入法选字时按的回车 / Esc 只归输入法，不触发保存或关弹窗 */
 window.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key==='Escape'||e.keyCode===229)&&(e.isComposing||e.keyCode===229))e.stopPropagation()},true);
@@ -2888,7 +2954,7 @@ function cardRowHTML(r,acc,balAfter){
   if(isTransfer){const fa=getAccount(r.fromWallet),ta=getAccount(r.toWallet);const out=r.fromWallet===cardWallet;desc=`${fa?fa.name:'?'}→${ta?ta.name:'?'}`;sub='挪钱 · '+fmtDate(r.date);sign=out?'-':'+';cls='transfer'}
   else{desc=r.desc||'未备注';sub=(r.note?esc(r.note)+' · ':'')+fmtDate(r.date);sign=r.type==='income'?'+':'-';cls=r.type}
   const balHtml=(balAfter&&balAfter[r.id]!=null)?`<div class="cd-rbal">余 ${fmtCur(acc.currency,balAfter[r.id])}</div>`:'';
-  return`<div class="cd-row${justAddedIds.has(r.id)?' just-added':''}"><div class="cd-ico" style="background:${m.bg};color:${m.color}">${catSvg(cat)}</div><div class="cd-rinfo"><div class="cd-rdesc">${esc(desc)}${!isTransfer&&subOf(r)?`<span class="r-subcat">${esc(subOf(r))}</span>`:''}</div><div class="cd-rsub">${sub}</div></div><div class="cd-ramt-wrap"><div class="cd-ramt ${cls}">${sign}${fmtCur(acc.currency,r.amt)}</div>${balHtml}</div><div class="cd-ract">${(!isTransfer&&!r.loan)?`<button class="r-action-btn" data-edit="${r.id}" aria-label="编辑"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>`:''}<button class="r-action-btn del" data-del="${r.id}" aria-label="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`;
+  return`<div class="cd-row${justAddedIds.has(r.id)?' just-added':''}"><div class="cd-ico" style="background:${m.bg};color:${m.color}">${catSvg(cat)}</div><div class="cd-rinfo"><div class="cd-rdesc">${esc(desc)}${!isTransfer&&subOf(r)?`<span class="r-subcat">${esc(subOf(r))}</span>`:''}</div><div class="cd-rsub">${sub}</div></div><div class="cd-ramt-wrap"><div class="cd-ramt ${cls}">${sign}${fmtCur(acc.currency,r.amt)}</div>${balHtml}</div><div class="cd-ract">${!isTransfer?`<button class="r-action-btn" data-edit="${r.id}" aria-label="编辑"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>`:''}<button class="r-action-btn del" data-del="${r.id}" aria-label="删除"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></div>`;
 }
 function setQaType(t){qaType=t;qaCat='';document.getElementById('qaBtnExp').className='edit-type-btn'+(t==='expense'?' exp-active':'');document.getElementById('qaBtnInc').className='edit-type-btn'+(t==='income'?' inc-active':'');renderQaCats()}
 /* 横向胶囊行：鼠标竖向滚轮 → 横向滚动（滚到头时放行，让外层弹窗继续滚） */
@@ -3134,7 +3200,8 @@ function submitAllRecords(){
   const mainWallet=document.getElementById('wallet').value;
   const mainDate=document.getElementById('txDate').value||localDateStr();
   const mainNote=document.getElementById('noteText').value.trim();
-  const mainBorrower=document.getElementById('borrower').value.trim();
+  const mainOwe=mainAmt>0?readOwe('add',mainAmt):null;
+  if(mainOwe?.err)errors.push('第 1 笔'+mainOwe.err);
 
   if(!mainAmt||mainAmt<=0){
     errors.push('第 1 笔请输入有效金额');
@@ -3154,7 +3221,7 @@ function submitAllRecords(){
       wallet:mainWallet,
       date:mainDate,
       note:mainNote,
-      borrower:mainBorrower,
+      oweFields:mainOwe?.fields,
       isMain:true
     });
   }
@@ -3228,8 +3295,6 @@ function submitAllRecords(){
       tempBalances[item.wallet]=(tempBalances[item.wallet]||0)+item.amt;
     }
 
-    const isLoan=item.type==='expense'&&item.cat==='资金流转'&&item.borrower!=='';
-
     finalRecords.push({
       id:Date.now()+item.no,
       type:item.type,
@@ -3241,7 +3306,7 @@ function submitAllRecords(){
       fx:fxForWallet(actualWallet),
       ...(item.note?{note:item.note}:{}),
       ...(redirected?{redirected:true}:{}),
-      ...(isLoan?{loan:true,borrower:item.borrower,loanStatus:'pending'}:{})
+      ...(item.oweFields||{})
     });
   }
 
@@ -3253,7 +3318,7 @@ function submitAllRecords(){
   markJustAdded(finalRecords.map(r=>r.id));
 
   document.getElementById('amount').value='';
-  document.getElementById('borrower').value='';
+  resetOwe('add');
   document.getElementById('noteText').value='';
   selectedCat='';
   renderCatGrid();
@@ -3278,9 +3343,9 @@ function recordHTML(r,opt){
   let sign='',amtClass='expense',mainDesc='',subLine='';
   if(isTransfer){sign='';amtClass='transfer';const fa=getAccount(r.fromWallet),ta=getAccount(r.toWallet);mainDesc=`${fa?.name||'未知'}→${ta?.name||'未知'}`;subLine='挪钱 · '+fmtDate(r.date)}
   else{sign=r.type==='income'?'+':'-';amtClass=r.type==='income'?'income':'expense';mainDesc=r.desc||'未备注';subLine=(acc?.name||'未知')+(opt&&opt.bal!=null?' · 余 '+fmtCur(acc?.currency||'CNY',opt.bal):' · '+fmtDate(r.date))}
-  const loanTag=r.loan?`<span class="r-loan-tag">${r.loanStatus==='pending'?(loanRepaidAmt(r)>0?'部分已还':'待还款'):'已还清'}</span>`:'';
-  const noteText=r.note||(r.loan&&r.borrower?`借给：${r.borrower}`:'');
-  const editBtn=(!isTransfer&&!r.loan)?`<button class="r-action-btn" data-edit="${r.id}" aria-label="编辑"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>`:'';
+  const loanTag=r.loan?`<span class="r-loan-tag">${myAmt(r)>0?`自己 ${fmtAmt(r.wallet,myAmt(r))} · `:''}${r.loanStatus==='pending'?`${esc(r.borrower||'对方')}${loanRepaidAmt(r)>0?'还差':'待还'} ${fmtAmt(r.wallet,loanRemain(r))}`:'已还清'}</span>`:isRepay(r)?'<span class="r-loan-tag">还款，不算收入</span>':'';
+  const noteText=r.note||(r.loan&&r.borrower&&r.loanStatus!=='pending'?`${r.desc==='资金流转'?'借给':'会还'}：${r.borrower}`:'');
+  const editBtn=!isTransfer?`<button class="r-action-btn" data-edit="${r.id}" aria-label="编辑"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>`:'';
   const accIcon=acc?`<span class="w-icon sm" style="background:${acc.color};color:#fff">${esc(acc.abbr)}</span>`:'';
   const hint=isTransfer?'':cnyHint(recCur(r),r.amt,r.fx);
   const hintHtml=hint?`<span class="r-cny">${hint}${(r.fx>0&&recCur(r)!=='CNY')?' · 汇率 '+(+Number(r.fx).toFixed(4)):''}</span>`:'';
@@ -3341,9 +3406,9 @@ function renderOverview(){
   const net=inc-exp;
   const unconv=unconvertedCount(mo);
   setAnimatedNum(document.getElementById('monthIncome'),'month-inc',inc);
-  document.getElementById('monthIncomeSub').textContent=mo.filter(r=>r.type==='income').length+'笔';
+  document.getElementById('monthIncomeSub').textContent=mo.filter(r=>r.type==='income'&&myAmt(r)>0).length+'笔';
   setAnimatedNum(document.getElementById('monthExpense'),'month-exp',exp);
-  document.getElementById('monthExpenseSub').innerHTML=mo.filter(r=>r.type==='expense').length+'笔'
+  document.getElementById('monthExpenseSub').innerHTML=mo.filter(r=>r.type==='expense'&&myAmt(r)>0).length+'笔'
     +(unconv?`<span class="fx-note">${unconv} 笔外币未折算（汇率暂不可用）</span>`:'');
   setAnimatedNum(document.getElementById('monthCount'),'month-cnt',mo.length,v=>String(Math.round(v)));
   const netEl=document.getElementById('heroNetVals');
@@ -3358,7 +3423,7 @@ function renderOverview(){
   // 借出未还
   const pending=data.records.filter(r=>r.loan&&r.loanStatus==='pending');
   const la=document.getElementById('loanAlert'),lb=document.getElementById('loan-badge'),mb=document.getElementById('mn-loan-badge');
-  if(pending.length){la.style.display='block';const loanByCur={};pending.forEach(r=>{const acc=getAccount(r.wallet);const c=acc?.currency||'CNY';if(!loanByCur[c])loanByCur[c]=0;loanByCur[c]+=loanRemain(r)});document.getElementById('loanAlertTotal').textContent='共 '+Object.entries(loanByCur).map(([c,v])=>fmtCur(c,v)).join(' + ')+' 未还';document.getElementById('loanList').innerHTML=pending.map(r=>{const acc=getAccount(r.wallet);const curLabel=acc?.currency&&acc.currency!=='CNY'?' ('+acc.currency+')':'';return`<div class="loan-item"><div class="loan-who"><div class="loan-name">${esc(r.borrower)}${curLabel}</div><div class="loan-meta">借出于 ${fmtDate(r.date)} · ${acc?.name||'未知'}</div></div><div class="loan-amt">${fmtAmt(r.wallet,loanRemain(r))}${loanRepaidAmt(r)>0?`<span class="loan-amt-sub">已还 ${fmtAmt(r.wallet,loanRepaidAmt(r))} / 共 ${fmtAmt(r.wallet,r.amt)}</span>`:''}</div><button class="repaid-btn" data-repaid="${r.id}">还款</button></div>`}).join('');lb.style.display=mb.style.display='inline-block';lb.textContent=mb.textContent=pending.length}else{la.style.display='none';lb.style.display=mb.style.display='none'}
+  if(pending.length){la.style.display='block';const loanByCur={};pending.forEach(r=>{const acc=getAccount(r.wallet);const c=acc?.currency||'CNY';if(!loanByCur[c])loanByCur[c]=0;loanByCur[c]+=loanRemain(r)});document.getElementById('loanAlertTotal').textContent='共 '+Object.entries(loanByCur).map(([c,v])=>fmtCur(c,v)).join(' + ');document.getElementById('loanList').innerHTML=pending.map(r=>{const acc=getAccount(r.wallet);const curLabel=acc?.currency&&acc.currency!=='CNY'?' ('+acc.currency+')':'';return`<div class="loan-item"><div class="loan-who"><div class="loan-name">${esc(r.borrower)}${curLabel}</div><div class="loan-meta">${r.desc==='资金流转'?'借出':esc(r.note||r.desc||'垫付')} · ${fmtDate(r.date)} · ${esc(acc?.name||'未知')}</div></div><div class="loan-amt">${fmtAmt(r.wallet,loanRemain(r))}${loanRepaidAmt(r)>0?`<span class="loan-amt-sub">已还 ${fmtAmt(r.wallet,loanRepaidAmt(r))} / 共 ${fmtAmt(r.wallet,loanOwe(r))}</span>`:''}</div><button class="repaid-btn" data-repaid="${r.id}">还款</button></div>`}).join('');lb.style.display=mb.style.display='inline-block';lb.textContent=mb.textContent=pending.length}else{la.style.display='none';lb.style.display=mb.style.display='none'}
   renderTrendChart(mo);
   // 钱包卡片
   const walletsEl=document.getElementById('ovWallets');
@@ -3507,7 +3572,7 @@ function renderRecords(){
 function renderCharts(){renderFinanceInsights();renderBarChart();renderPieChart();renderIncExpChart()}
 /* 有支出记录的分类：标准分类在前，旧数据 / 导入数据里的其他分类跟在后面 */
 function expenseCats(){const known=new Set(CATS.expense);return [...CATS.expense,...new Set(data.records.filter(r=>r.type==='expense'&&!known.has(r.desc||'')).map(r=>r.desc||''))]}
-function renderBarChart(){const months=getLast6Months();const inRange=new Set(data.records.filter(r=>r.type==='expense'&&months.includes((r.date||'').slice(0,7))).map(r=>r.desc||''));const cats=expenseCats().filter(c=>inRange.has(c));const datasets=cats.map(cat=>({label:cat||'未备注',data:months.map(ym=>sumCny(data.records.filter(r=>r.type==='expense'&&(r.desc||'')===cat&&r.date?.startsWith(ym)))),backgroundColor:catChartColor(cat),borderColor:cssVar('--pie-border'),borderWidth:1.5,borderRadius:4,borderSkipped:false}));if(barChartInst)barChartInst.destroy();const ctx=document.getElementById('barChart').getContext('2d');if(!datasets.some(ds=>ds.data.some(v=>v>0))){ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);ctx.fillStyle=cssVar('--ink3');ctx.font='14px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('暂无支出记录',ctx.canvas.width/2,ctx.canvas.height/2);document.getElementById('barLegend').innerHTML='';return}barChartInst=new Chart(ctx,{type:'bar',data:{labels:months.map(ymLabel),datasets},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmt(c.raw)}`}}},scales:{x:{stacked:true,grid:{display:false},ticks:{color:cssVar('--chart-tick')}},y:{stacked:true,ticks:{callback:v=>'¥'+v,color:cssVar('--chart-tick')},grid:{color:cssVar('--chart-grid')}}},onClick(e,els){if(!els.length)return;showDetailModal(cats[els[0].datasetIndex],months[els[0].index])}}});document.getElementById('barLegend').innerHTML=cats.map(cat=>`<div class="legend-item"><div class="legend-dot" style="background:${catChartColor(cat)}"></div><span>${esc(cat||'未备注')}</span></div>`).join('')}
+function renderBarChart(){const months=getLast6Months();const inRange=new Set(data.records.filter(r=>r.type==='expense'&&myAmt(r)>0&&months.includes((r.date||'').slice(0,7))).map(r=>r.desc||''));const cats=expenseCats().filter(c=>inRange.has(c));const datasets=cats.map(cat=>({label:cat||'未备注',data:months.map(ym=>sumCny(data.records.filter(r=>r.type==='expense'&&(r.desc||'')===cat&&r.date?.startsWith(ym)))),backgroundColor:catChartColor(cat),borderColor:cssVar('--pie-border'),borderWidth:1.5,borderRadius:4,borderSkipped:false}));if(barChartInst)barChartInst.destroy();const ctx=document.getElementById('barChart').getContext('2d');if(!datasets.some(ds=>ds.data.some(v=>v>0))){ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);ctx.fillStyle=cssVar('--ink3');ctx.font='14px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('暂无支出记录',ctx.canvas.width/2,ctx.canvas.height/2);document.getElementById('barLegend').innerHTML='';return}barChartInst=new Chart(ctx,{type:'bar',data:{labels:months.map(ymLabel),datasets},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmt(c.raw)}`}}},scales:{x:{stacked:true,grid:{display:false},ticks:{color:cssVar('--chart-tick')}},y:{stacked:true,ticks:{callback:v=>'¥'+v,color:cssVar('--chart-tick')},grid:{color:cssVar('--chart-grid')}}},onClick(e,els){if(!els.length)return;showDetailModal(cats[els[0].datasetIndex],months[els[0].index])}}});document.getElementById('barLegend').innerHTML=cats.map(cat=>`<div class="legend-item"><div class="legend-dot" style="background:${catChartColor(cat)}"></div><span>${esc(cat||'未备注')}</span></div>`).join('')}
 function renderPieChart(){const ym=localYM();const cats=expenseCats();const values=cats.map(cat=>sumCny(data.records.filter(r=>r.type==='expense'&&(r.desc||'')===cat&&r.date?.startsWith(ym))));const ac=cats.filter((_,i)=>values[i]>0),av=values.filter(v=>v>0);const total=av.reduce((s,v)=>s+v,0);if(pieChartInst)pieChartInst.destroy();const ctx=document.getElementById('pieChart').getContext('2d');const legEl=document.getElementById('pieLegend');if(!av.length){ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);ctx.fillStyle=cssVar('--ink3');ctx.font='14px system-ui,sans-serif';ctx.textAlign='center';ctx.fillText('本月暂无支出记录',ctx.canvas.width/2,ctx.canvas.height/2);if(legEl)legEl.innerHTML='';return}pieChartInst=new Chart(ctx,{type:'doughnut',data:{labels:ac,datasets:[{data:av,backgroundColor:ac.map(c=>catChartColor(c)),borderWidth:3,borderColor:cssVar('--pie-border')}]},options:{responsive:true,maintainAspectRatio:false,cutout:'68%',plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>`${c.label}: ${fmt(c.raw)} (${Math.round(c.raw/total*100)}%)`}}},onClick(e,els){if(!els.length)return;showDetailModal(ac[els[0].index],localYM())}}});if(legEl)legEl.innerHTML=ac.map((cat,i)=>{const pct=total>0?Math.round(av[i]/total*100):0;return`<button type="button" class="pl-item" data-pie="${i}"><span class="pl-dot" style="background:${catChartColor(cat)}"></span><span class="pl-name">${esc(cat||'未备注')}</span><span class="pl-amt">${fmt(av[i])} · ${pct}%</span></button>`}).join('');if(legEl)legEl.onclick=e=>{const b=e.target.closest('[data-pie]');if(b)showDetailModal(ac[b.dataset.pie],ym)}}
 function renderIncExpChart(){const months=getLast6Months();if(incexpChartInst)incexpChartInst.destroy();const ctx=document.getElementById('incexpChart').getContext('2d');incexpChartInst=new Chart(ctx,{type:'bar',data:{labels:months.map(ymLabel),datasets:[{label:'收入',data:months.map(ym=>sumCny(data.records.filter(r=>r.type==='income'&&r.date?.startsWith(ym)))),backgroundColor:'rgba(52,199,89,.45)',borderColor:'#28a745',borderWidth:1.5,borderRadius:4},{label:'支出',data:months.map(ym=>sumCny(data.records.filter(r=>r.type==='expense'&&r.date?.startsWith(ym)))),backgroundColor:'rgba(10,132,255,.4)',borderColor:'#0a84ff',borderWidth:1.5,borderRadius:4}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'bottom',labels:{color:cssVar('--chart-tick'),font:{size:11}}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${fmt(c.raw)}`}}},scales:{x:{grid:{display:false},ticks:{color:cssVar('--chart-tick')}},y:{ticks:{callback:v=>'¥'+v,color:cssVar('--chart-tick')},grid:{color:cssVar('--chart-grid')}}}}})}
 let detailCat='',detailYM='';
@@ -3540,6 +3605,8 @@ function cleanAiRecord(r) {
     badWallet: !!r.wallet && !getAccount(r.wallet),
     date: /^\d{4}-\d{2}-\d{2}$/.test(r.date || '') && !isNaN(new Date(r.date + 'T00:00:00')) ? r.date : localDateStr(),
     note: String(r.note || ''),
+    borrower: String(r.borrower || ''),
+    owe: r.owe > 0 && r.owe <= amount ? Math.round(r.owe * 100) / 100 : 0,
   };
 }
 async function aiParse() {
@@ -3690,7 +3757,7 @@ let aiFilled=false,aiFilledText='',aiSnap=null;
 function afterAiFilledSave(){if(!aiFilled)return;aiFilled=false;if(document.getElementById('aiInput').value===aiFilledText)clearAiInput();restoreAiSnap()}
 function restoreAiSnap(){const s=aiSnap;aiSnap=null;document.getElementById('txDate').value=localDateStr();if(!s)return;if(s.type!==curType&&s.type!=='move')setType(s.type);const w=document.getElementById('wallet');if(getAccount(s.wallet)&&w.value!==s.wallet)selectFormWallet(s.wallet,true)}
 /* AI 填好还没存，又改了句子：之前填的作废，别混进新的一笔 */
-function dropAiFill(){if(!aiFilled||document.getElementById('aiInput').value===aiFilledText)return;aiFilled=false;['amount','noteText','borrower'].forEach(id=>document.getElementById(id).value='');restoreAiSnap();selectedCat='';renderCatGrid();document.getElementById('aiStatus').textContent=''}
+function dropAiFill(){if(!aiFilled||document.getElementById('aiInput').value===aiFilledText)return;aiFilled=false;['amount','noteText'].forEach(id=>document.getElementById(id).value='');resetOwe('add');restoreAiSnap();selectedCat='';renderCatGrid();document.getElementById('aiStatus').textContent=''}
 function clearAiInput(){document.getElementById('aiInput').value='';document.getElementById('aiPreview').classList.remove('show');document.getElementById('aiStatus').textContent='';aiParsedResult=null;aiSingleWallet='';aiMultiWallets={}}
 /* AI 单笔识别结果 → 填进「记一笔」手动表单，用户可改，保存仍走 addRecord（不碰扣款逻辑） */
 function prefillFormFromAI(r){
@@ -3706,8 +3773,10 @@ function prefillFormFromAI(r){
   renderCatGrid(); // 反映选中的分类，并按需显示备注/借款字段
   const noteEl=document.getElementById('noteText');
   if(noteEl)noteEl.value=r.note||'';
-  const borrowerEl=document.getElementById('borrower');
-  if(borrowerEl)borrowerEl.value=r.borrower||'';
+  oweOn.add=type==='expense'&&selectedCat!=='资金流转'&&!!(r.owe||r.borrower);
+  document.getElementById('borrower').value=r.borrower||'';
+  document.getElementById('oweAmt').value=r.owe&&r.owe<r.amount?String(r.owe):'';
+  renderOwe('add');
   const walletEl=document.getElementById('wallet');
   if(walletEl){walletEl.value=getAccount(r.wallet)?r.wallet:(getAccounts()[0]?.id||'wx');updateAmtSym('wallet','amountSym');renderFormWalletCaps()}
   const dateEl=document.getElementById('txDate');
@@ -3741,34 +3810,40 @@ function runLedgerQuery(q){
   if(q.keyword){const k=q.keyword;recs=recs.filter(r=>(r.note||'').includes(k)||(r.desc||'').includes(k)||subOf(r).includes(k))}
   return recs.slice().sort((a,b)=>((b.date||'').localeCompare(a.date||''))||(b.id-a.id));
 }
-function sumByCur(recs){const m={};recs.forEach(r=>{const c=recCurrency(r);m[c]=(m[c]||0)+r.amt});return m}
+let askRaw=false;   /* 专门问「资金流转」（借出去多少）时按原额算 */
+function askAmt(r){return askRaw?r.amt:myAmt(r)}
+function askCny(r){if(!askRaw)return cnyOf(r);const cur=recCur(r);if(cur==='CNY')return r.amt;const rate=r.fx>0?r.fx:fxRates[cur];return rate>0?r.amt*rate:null}
+function sumByCur(recs){const m={};recs.forEach(r=>{const c=recCurrency(r);m[c]=(m[c]||0)+askAmt(r)});return m}
 function fmtCurMap(m){const ks=Object.keys(m);return ks.length?ks.map(c=>fmtCur(c,m[c])).join(' + '):fmtCur('CNY',0)}
 function renderAskResult(q,recs){
   const result=document.getElementById('askResult');const title=esc(q.title||'查询结果');
   if(!recs.length){result.innerHTML=`<div class="ask-answer"><div class="ask-q">${title}</div><div class="ask-a">没有找到符合条件的记录。</div></div>`;return}
+  askRaw=q.category==='资金流转';
   const exp=recs.filter(r=>r.type==='expense'),inc=recs.filter(r=>r.type==='income');
-  const metric=q.metric||'sum';let answer='';
+  const metric=q.metric||'sum',hits=recs.filter(r=>askAmt(r)>0);let answer='';   /* hits：真正算进收支的，笔数和平均按它算 */
   if(metric==='net'||q.type==='all'){
     const e=sumByCur(exp),i=sumByCur(inc);const curs=[...new Set([...Object.keys(e),...Object.keys(i)])];
     const netStr=curs.map(c=>fmtCur(c,(i[c]||0)-(e[c]||0))).join(' + ')||fmtCur('CNY',0);
     answer=`收入 ${fmtCurMap(i)}　支出 ${fmtCurMap(e)}　结余 ${netStr}`;
-  }else if(metric==='count'){answer=`共 ${recs.length} 笔`;}
-  else if(metric==='avg'){const m=sumByCur(recs);const avg={};Object.keys(m).forEach(c=>{const n=recs.filter(r=>recCurrency(r)===c).length;avg[c]=n?m[c]/n:0});answer=`平均每笔 ${fmtCurMap(avg)}（共 ${recs.length} 笔）`;}
-  else if(metric==='max'){const top=byAmtDesc(recs)[0];answer=`最大一笔 ${fmtCur(recCurrency(top),top.amt)} · ${esc(normalizeCat(top.desc,top.note))} · ${fmtDate(top.date)}`;}
-  else{answer=`共 ${fmtCurMap(sumByCur(recs))}（${recs.length} 笔）`;}
+  }else if(metric==='count'){answer=`共 ${hits.length} 笔`;}
+  else if(metric==='avg'){const m=sumByCur(recs);const avg={};Object.keys(m).forEach(c=>{const n=hits.filter(r=>recCurrency(r)===c).length;avg[c]=n?m[c]/n:0});answer=`平均每笔 ${fmtCurMap(avg)}（共 ${hits.length} 笔）`;}
+  else if(metric==='max'){const top=byAmtDesc(recs)[0];answer=`最大一笔 ${fmtCur(recCurrency(top),askAmt(top))} · ${esc(normalizeCat(top.desc,top.note))} · ${fmtDate(top.date)}`;}
+  else{answer=`共 ${fmtCurMap(sumByCur(hits))}（${hits.length} 笔）`;}
   const breakdown=q.groupBy?buildAskBreakdown(recs,q.groupBy):'';
   const listHtml=recs.slice(0,50).map(askRowHTML).join('');
   const more=recs.length>50?`<div class="ask-more">仅显示前 50 笔，共 ${recs.length} 笔</div>`:'';
   result.innerHTML=`<div class="ask-answer"><div class="ask-q">${title}</div><div class="ask-a">${answer}</div></div>${breakdown}<div class="ask-list">${listHtml}${more}</div>`;
+  askRaw=false;
 }
 /* 一组记录能不能直接按原币相加；混了币种就按每笔冻结的汇率折成人民币 */
 function sameCurrency(recs){const c=new Set(recs.map(recCurrency));return c.size===1?[...c][0]:''}
 /* 比大小用：同币种看原币，混币种看折算值；折不了的排最后 */
-function byAmtDesc(recs){const one=sameCurrency(recs);const v=r=>one?r.amt:(cnyOf(r)??-1);return recs.slice().sort((a,b)=>v(b)-v(a))}
+function byAmtDesc(recs){const one=sameCurrency(recs);const v=r=>one?askAmt(r):(askCny(r)??-1);return recs.slice().sort((a,b)=>v(b)-v(a))}
 function buildAskBreakdown(recs,groupBy){
   const groups={},one=sameCurrency(recs),mixType=new Set(recs.map(r=>r.type)).size>1;let skipped=0;
   recs.forEach(r=>{
-    const v=one?r.amt:cnyOf(r);if(v==null){skipped++;return}
+    const v=one?askAmt(r):askCny(r);if(v==null){skipped++;return}
+    if(!v)return;
     let k;if(groupBy==='category')k=normalizeCat(r.desc,r.note);else if(groupBy==='wallet')k=getAccount(r.wallet)?.name||'未知';else if(groupBy==='month')k=(r.date||'').slice(0,7);else if(groupBy==='day')k=r.date||'';else k='全部';
     groups[k]=(groups[k]||0)+(mixType&&r.type==='expense'?-v:v);
   });
@@ -3779,7 +3854,7 @@ function buildAskBreakdown(recs,groupBy){
 }
 function askRowHTML(r){
   const cat=normalizeCat(r.desc,r.note)||'未备注';const m=getCatMeta(cat);const acc=getAccount(r.wallet);
-  const sign=r.type==='income'?'+':'-';const sub=(r.note?esc(r.note)+' · ':'')+(acc?esc(acc.name)+' · ':'')+fmtDate(r.date);
+  const sign=r.type==='income'?'+':'-';const sub=(r.note?esc(r.note)+' · ':'')+(acc?esc(acc.name)+' · ':'')+fmtDate(r.date)+(myAmt(r)===r.amt?'':isRepay(r)?' · 还款，不算收入':myAmt(r)>0?` · 自己 ${fmtAmt(r.wallet,myAmt(r))}`:' · 会还，不算支出');
   return`<div class="ask-row"><div class="cd-ico" style="background:${m.bg};color:${m.color}">${catSvg(cat)}</div><div class="ask-rinfo"><div class="ask-rdesc">${esc(cat)}</div><div class="ask-rsub">${sub}</div></div><div class="ask-ramt ${r.type}">${sign}${fmtCur(acc?acc.currency:'CNY',r.amt)}</div></div>`;
 }
 
@@ -4137,7 +4212,7 @@ function renderReview(){
   const body=document.getElementById('reviewBody');
   const recs=data.records.filter(r=>r.date?.startsWith(ym)&&r.type!=='transfer');
   if(!recs.length){body.innerHTML='<div class="empty">这个月没有记录</div>';return}
-  const expRecs=recs.filter(r=>r.type==='expense');
+  const expRecs=recs.filter(r=>r.type==='expense'&&myAmt(r)>0),incCnt=recs.filter(r=>r.type==='income'&&myAmt(r)>0).length;
   const inc=sumCny(recs.filter(r=>r.type==='income'));
   const exp=sumCny(expRecs);
   const net=inc-exp;
@@ -4146,7 +4221,7 @@ function renderReview(){
   const g=data.savingsGoal,gAcc=g&&getAccount(g.accountId);
   const deposits=gAcc?data.records.filter(r=>r.type==='transfer'&&r.toWallet===g.accountId&&r.date?.startsWith(ym)).reduce((s,r)=>s+r.amt,0):0;
   const steps=[];
-  steps.push(`<div class="rv-nums"><div class="rv-num"><div class="rv-num-val income" data-rv="inc"></div><div class="rv-num-lab">收入 · ${recs.length-expRecs.length} 笔</div></div><div class="rv-num"><div class="rv-num-val expense" data-rv="exp"></div><div class="rv-num-lab">支出 · ${expRecs.length} 笔</div></div><div class="rv-num"><div class="rv-num-val neutral" data-rv="net"></div><div class="rv-num-lab">结余</div></div></div>`);
+  steps.push(`<div class="rv-nums"><div class="rv-num"><div class="rv-num-val income" data-rv="inc"></div><div class="rv-num-lab">收入 · ${incCnt} 笔</div></div><div class="rv-num"><div class="rv-num-val expense" data-rv="exp"></div><div class="rv-num-lab">支出 · ${expRecs.length} 笔</div></div><div class="rv-num"><div class="rv-num-val neutral" data-rv="net"></div><div class="rv-num-lab">结余</div></div></div>`);
   if(lastExp>0){const diff=exp-lastExp,pc=Math.round(Math.abs(diff)/lastExp*100);steps.push(`<div class="rv-line">支出比上个月${diff>=0?'多':'少'}了 ${fmt(Math.abs(diff))}（${pc}%）${diff<=0?'，不错的方向。':'。'}</div>`)}
   if(expRecs.length)steps.push(`<div class="rv-sec-title">支出都花在哪</div>`+buildAskBreakdown(expRecs,'category'));
   if(top3.length)steps.push(`<div class="rv-sec-title">最大的几笔支出</div><div class="ask-list">${top3.map(askRowHTML).join('')}</div>`);
@@ -4171,7 +4246,7 @@ function renderFinanceInsights(){
   const insights=[];const net=curInc-curExp;
   insights.push({cls:net>=0?'':'bad',txt:`本月收入 ${fmt(curInc)}，支出 ${fmt(curExp)}，净收支 ${fmt(net)}。`});
   if(lastExp>0){const diff=curExp-lastExp,pct=Math.round(diff/lastExp*100);insights.push({cls:pct>20?'warn':'',txt:`本月支出较上月${diff>=0?'增加':'减少'} ${fmt(Math.abs(diff))}，变化幅度 ${Math.abs(pct)}%。`})}
-  if(topCat)insights.push({cls:'',txt:`本月最大支出分类是「${topCat[0]}」，合计 ${fmt(topCat[1])}，占本月支出的 ${curExp?Math.round(topCat[1]/curExp*100):0}%。`});
+  if(topCat&&topCat[1]>0)insights.push({cls:'',txt:`本月最大支出分类是「${topCat[0]}」，合计 ${fmt(topCat[1])}，占本月支出的 ${curExp?Math.round(topCat[1]/curExp*100):0}%。`});
   if(data.budget&&data.budget>0){const used=Math.round(curExp/data.budget*100);insights.push({cls:used>=100?'bad':used>=80?'warn':'',txt:`总预算 ${fmt(data.budget)}，当前已使用 ${used}%。${used>=100?'已经超出预算。':used>=80?'接近预算上限。':'预算使用正常。'}`})}
   Object.entries(data.categoryBudgets||{}).forEach(([cat,budget])=>{const used=byCat[cat]||0;if(budget>0&&used>0){const pct=Math.round(used/budget*100);if(pct>=80)insights.push({cls:pct>=100?'bad':'warn',txt:`「${cat}」分类预算 ${fmt(budget)}，已使用 ${pct}%。`})}});
   el.innerHTML=insights.map(x=>`<div class="insight-item ${x.cls}">${x.txt}</div>`).join('');
@@ -4189,7 +4264,7 @@ async function aiFinanceInsight() {
   }
 
   const incomeRecords = monthRecords.filter(r => r.type === 'income');
-  const expenseRecords = monthRecords.filter(r => r.type === 'expense');
+  const expenseRecords = monthRecords.filter(r => r.type === 'expense' && myAmt(r) > 0);
 
   const income = sumCny(incomeRecords);
   const expense = sumCny(expenseRecords);
