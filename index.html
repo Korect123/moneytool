@@ -1365,6 +1365,22 @@ button.pl-item:hover{background:var(--sel)}
 .form-card:has(#aiPreview.show) .ai-full-box.ai-main-box{grid-column:1/-1;margin-top:12px}
 .form-card:has(#aiPreview.show)>.type-toggle{justify-self:start}
 
+/* ===== 到期没记的周期账单 ===== */
+.today-due{margin-bottom:16px;padding:4px 20px;border-radius:var(--r);background:var(--surface);box-shadow:var(--sh)}
+.due-row{display:flex;align-items:center;gap:8px;padding:12px 0}
+.due-row+.due-row{border-top:1px solid var(--border)}
+.due-main{flex:1;min-width:0}
+.due-name{font-size:15px;font-weight:500;overflow-wrap:anywhere}
+.due-name b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.due-sub{margin-top:2px;font-size:13px;color:var(--amber-t)}
+.due-ok,.due-skip{flex:none;min-height:36px;padding:6px 14px;border:none;border-radius:var(--r-sm);font:600 14px var(--font);cursor:pointer}
+.due-ok{background:var(--gold);color:#fff}
+.due-skip{background:none;color:var(--ink3);font-weight:500}
+.sub-acts{display:flex;align-items:center;gap:8px}
+.sub-acts .sub-charge-btn{flex:1}
+.sub-confirm-edit{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+@media(max-width:768px){.today-due{padding:4px 16px}.due-ok,.due-skip{min-height:40px}}
+
 /* ===== 全局减少动画偏好 ===== */
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
@@ -1474,6 +1490,7 @@ button.pl-item:hover{background:var(--sel)}
         <button class="ai-toggle-btn open" id="aiToggleBtn" onclick="toggleAiPanel()" style="display:none">AI 智能识别 <span class="ai-toggle-arrow">▾</span></button>
         <div class="add-layout">
           <div>
+            <div class="today-due" id="todayDue" style="display:none"></div>
             <div class="form-card">
               <div class="type-toggle">
                 <button class="type-btn exp-active" id="btnExp" onclick="setType('expense')">支出</button>
@@ -2798,10 +2815,13 @@ function deleteRecord(id){
   applyDeleteBalance(r,1);
   data.records.splice(idx,1);
   if(old)old.loanStatus='pending';
+  const bill=r.recurringId&&(data.recurringBills||[]).find(b=>b.id===r.recurringId),bn=bill?recordPeriod(bill,r):-1,reopened=!!bill&&bill.doneN===bn;
+  if(reopened)bill.doneN=bn-1;
   if(r.repayOf)syncLoanStatus(r.repayOf);
   debouncedSync();renderOverview();renderRecords();renderAddPage();refreshCardDetail();
   showUndoToast(had?'已删除。它收到过的还款会算作收入':'已删除，余额已还原',()=>{
     if(old)old.loanStatus='repaid';
+    if(reopened){const b=(data.recurringBills||[]).find(x=>x.id===r.recurringId);if(b&&b.doneN===bn-1)b.doneN=bn}
     applyDeleteBalance(r,-1);
     const at=Math.min(idx,data.records.length);
     data.records.splice(at,0,r);markJustAdded([r.id]);
@@ -3934,24 +3954,43 @@ function recurringCycleText(b){
   const start=b.startDate||localDateStr();
   return `${RB_CYCLE_LABEL[b.cycle]||'每月'} · 首次 ${start}`;
 }
-/* 从 startDate 出发，反复加一个周期，返回第一个 ≥ 今天的扣款日（六档统一） */
-function nextChargeDate(b){
-  const today=rbMidnight(localDateStr());
-  let d=rbMidnight(b.startDate||localDateStr());
-  if(d>=today)return d;
-  if(RB_STEP_DAYS[b.cycle]){
-    const step=RB_STEP_DAYS[b.cycle];
-    const gap=Math.ceil((today-d)/86400000/step)*step;
-    return new Date(d.getTime()+gap*86400000);
-  }
-  const step=RB_STEP_MONTHS[b.cycle]||1;
-  const anchorDay=d.getDate();
-  while(d<today){
-    let y=d.getFullYear(),m=d.getMonth()+step;
-    y+=Math.floor(m/12);m=((m%12)+12)%12;
-    d=new Date(y,m,Math.min(anchorDay,daysInMonth(y,m)));
-  }
-  return d;
+/* 第 n 期的扣款日（首次 = 第 0 期）。31 号的账单在小月落到月末；按年月日加减，不用毫秒，跨夏令时也不会错一天 */
+function dueAt(b,n){
+  const s=rbMidnight(b.startDate||localDateStr()),y=s.getFullYear(),m=s.getMonth(),d=s.getDate();
+  if(RB_STEP_DAYS[b.cycle])return new Date(y,m,d+n*RB_STEP_DAYS[b.cycle]);
+  const t=m+n*(RB_STEP_MONTHS[b.cycle]||1);
+  return new Date(y,t,Math.min(d,daysInMonth(y,t)));
+}
+function dayDiff(a,b){return Math.round((a-b)/86400000)}
+/* 到这一天为止，最近一次到期是第几期；还没开始 = -1 */
+function periodAt(b,day=rbMidnight(localDateStr())){
+  const s=rbMidnight(b.startDate||localDateStr());if(day<s)return -1;
+  let n=RB_STEP_DAYS[b.cycle]?Math.floor(dayDiff(day,s)/RB_STEP_DAYS[b.cycle]):Math.floor(((day.getFullYear()-s.getFullYear())*12+day.getMonth()-s.getMonth())/(RB_STEP_MONTHS[b.cycle]||1));
+  while(dueAt(b,n)>day)n--;
+  while(dueAt(b,n+1)<=day)n++;
+  return n;
+}
+/* 这笔账记的是第几期。旧记录没写期数，按日期最接近的那一期算（提前几天记的归到下一期） */
+function recordPeriod(b,r){
+  if(r.recurringN!=null)return r.recurringN;
+  const day=rbMidnight(r.date),n=Math.max(0,periodAt(b,day));
+  return Math.abs(dayDiff(dueAt(b,n+1),day))<Math.abs(dayDiff(day,dueAt(b,n)))?n+1:n;
+}
+function maxRecorded(b){return data.records.reduce((k,r)=>r.recurringId===b.id&&r.date?Math.max(k,recordPeriod(b,r)):k,-1)}
+/* doneN = 已经了结（记过或跳过）到第几期。旧账单没有这个字段时：以前的都当作已了结，只有今天正好到期又没记过的才算没记——
+   免得升级后把付过的又要求再记一遍 */
+function initialDoneN(b){const n=periodAt(b),k=maxRecorded(b);return Math.max(n>=0&&k<n&&dayDiff(dueAt(b,n),rbMidnight(localDateStr()))===0?n-1:n,k)}
+function settledN(b){return Math.max(b.doneN??initialDoneN(b),maxRecorded(b))}
+/* 补上 doneN 并存下来：只放在内存里的话，过几天再打开又会按那天重算，漏掉的那期就又被当成已了结 */
+function ensureDoneN(){
+  if(!dataReady)return;let n=0;
+  (data.recurringBills||[]).forEach(b=>{if(b.doneN===undefined){b.doneN=initialDoneN(b);n++}});
+  if(n)debouncedSync();
+}
+/* 最早一期还没了结的：{n, due, days(负数 = 逾期), miss(到今天为止漏了几期)} */
+function openPeriod(b){
+  const n=settledN(b)+1,due=dueAt(b,n);
+  return{n,due,days:dayDiff(due,rbMidnight(localDateStr())),miss:Math.max(0,periodAt(b)-n+1)};
 }
 /* 周期序号（防重，六档统一）：今天落在从 startDate 起的第几个周期 */
 function recurringPeriodIndex(b,dateStr=localDateStr()){
@@ -4013,6 +4052,7 @@ function renderRecurringDue(){
      这里保持隐藏，避免重复显示 + 绕过确认。函数保留以兼容既有调用点。 */
   const box=document.getElementById('recurringAlert');
   if(box)box.style.display='none';
+  ensureDoneN();renderTodayDue();
 }
 /* 订阅卡片：倒计时 + 半自动确认 */
 function subDaysLabel(n){
@@ -4029,20 +4069,25 @@ function subSinceLabel(startDate){
   if(months<12)return `已订阅 ${months} 个月`;
   return `已订阅 ${Math.floor(months/12)} 年${months%12?` ${months%12} 个月`:''}`;
 }
+/* 今日页顶部：到期还没记的周期账单（没有就不占地方） */
+function renderTodayDue(){
+  const el=document.getElementById('todayDue');if(!el)return;
+  const list=(data.recurringBills||[]).map(b=>({b,o:openPeriod(b)})).filter(x=>x.o.days<=0).sort((x,y)=>x.o.due-y.o.due);
+  el.style.display=list.length?'block':'none';
+  el.innerHTML=list.map(({b,o})=>`<div class="due-row"><div class="due-main"><div class="due-name">${esc(b.name)} <b>${fmtAmt(b.wallet,b.amt)}</b></div><div class="due-sub">${fmtDate(rbYmd(o.due))} ${b.type==='income'?'该到账':'该扣款'} · ${o.days===0?'今天':`已过 ${-o.days} 天`}${o.miss>1?` · 共 ${o.miss} 期没记`:''}</div></div><button type="button" class="due-skip" data-rb-skip="${esc(b.id)}">跳过</button><button type="button" class="due-ok" data-rb-ok="${esc(b.id)}">记一笔</button></div>`).join('');
+}
+document.addEventListener('click',e=>{const k=e.target.closest('[data-rb-skip]'),o=e.target.closest('[data-rb-ok]');if(k)skipPeriod(k.dataset.rbSkip);else if(o)openSubConfirm(o.dataset.rbOk)});
 function renderSubCards(){
+  renderTodayDue();
   const el=document.getElementById('subCards');if(!el)return;
-  const list=data.recurringBills||[];
+  const list=(data.recurringBills||[]).map(b=>({b,o:openPeriod(b)})).sort((x,y)=>x.o.days-y.o.days);   /* 逾期的在前，然后按到期先后 */
   if(!list.length){el.innerHTML='';return}
-  const today=rbMidnight(localDateStr());
-  el.innerHTML='<div class="subs-cards">'+list.map(b=>{
-    const next=nextChargeDate(b);
-    const days=Math.round((next-today)/86400000);
-    const due=next<=today;                         // 到期/逾期
-    const alreadyRun=b.lastRun===recurringRunKey(b);
+  el.innerHTML='<div class="subs-cards">'+list.map(({b,o})=>{
     const m=getCatMeta(b.desc||'其他');
     const acc=getAccount(b.wallet);
     const suffix=RB_AMT_SUFFIX[b.cycle]||'';
-    const canCharge=due&&!alreadyRun;
+    const cur=periodAt(b),mine=data.records.filter(r=>r.recurringId===b.id&&r.date),done=o.days>0&&cur>=0&&mine.some(r=>recordPeriod(b,r)===cur);
+    const twice=[cur,cur-1,cur-2].find(n=>mine.filter(r=>r.recurringN===n).length>1);   /* 两台设备各点了一次 */
     return`<div class="sub-card">
       <div class="sub-top">
         <div class="sub-ico" style="background:${m.bg};color:${m.color}">${catSvg(b.desc||'其他')}</div>
@@ -4050,33 +4095,44 @@ function renderSubCards(){
         <span class="sub-badge">${RB_CYCLE_LABEL[b.cycle]||'每月'}</span>
       </div>
       <div class="sub-amt">${fmtAmt(b.wallet,b.amt)}<span class="sub-amt-suffix">${suffix}</span></div>
-      <div class="sub-meta">下次 ${fmtDate(rbYmd(next))} · ${subDaysLabel(days)}</div>
-      <div class="sub-meta2">${acc?accIconSm(acc)+' '+esc(acc.name):''} · ${subSinceLabel(b.startDate)}</div>
-      ${canCharge?`<button class="sub-charge-btn" onclick="openSubConfirm('${b.id}')">确认扣款</button>`:(alreadyRun?`<div class="sub-done">本期已记 ✓</div>`:'')}
+      <div class="sub-meta">${o.days>0?'下次':'应记'} ${fmtDate(rbYmd(o.due))} · ${subDaysLabel(o.days)}${o.miss>1?` · 共 ${o.miss} 期没记`:''}</div>
+      <div class="sub-meta2">${acc?accIconSm(acc)+' '+esc(acc.name):'账户已删除'} · ${subSinceLabel(b.startDate)}</div>
+      ${o.days<=0?`<div class="sub-acts"><button class="sub-charge-btn" data-rb-ok="${esc(b.id)}">${b.type==='income'?'确认入账':'确认扣款'}</button><button type="button" class="due-skip" data-rb-skip="${esc(b.id)}">跳过这期</button></div>`:done?`<div class="sub-done">本期已记 ✓</div>`:''}
+      ${twice!==undefined?`<div class="sub-meta" style="color:var(--amber-t)">${fmtDate(rbYmd(dueAt(b,twice)))}那期记了两笔，请核对</div>`:''}
     </div>`;
   }).join('')+'</div>';
 }
-let subConfirmId=null;
+/* 这期不用记（已经手动记过、或没扣）：只往后挪一期，不动余额 */
+function skipPeriod(id){
+  const b=(data.recurringBills||[]).find(x=>x.id===id);if(!b)return;
+  const o=openPeriod(b),before=b.doneN;b.doneN=o.n;
+  const done=()=>{debouncedSync();renderSubCards();renderRecurringManageList()};done();
+  showUndoToast(`已跳过「${b.name}」${fmtDate(rbYmd(o.due))} 这期`,()=>{const x=(data.recurringBills||[]).find(y=>y.id===id);if(x&&x.doneN===o.n){x.doneN=before;done();showToast('已恢复')}});
+}
+let subConfirmId=null,subConfirmN=-1;
 function openSubConfirm(id){
   const b=(data.recurringBills||[]).find(x=>x.id===id);if(!b)return;
-  subConfirmId=id;
-  const acc=getAccount(b.wallet);
+  const o=openPeriod(b),early=o.days>0,acc=getAccount(b.wallet);
+  subConfirmId=id;subConfirmN=o.n;
+  document.querySelector('#subConfirmModal .modal-title').textContent=early?'提前记下一期':b.type==='income'?'确认入账':'确认扣款';
+  document.querySelector('#subConfirmModal .modal-sub').textContent=early?`${fmtDate(rbYmd(o.due))} 才到期，还有 ${o.days} 天`:`${fmtDate(rbYmd(o.due))} 这期${o.miss>1?`，共 ${o.miss} 期没记`:''}`;
   document.getElementById('subConfirmBody').innerHTML=`
     <div class="ai-single-grid">
       <div class="ai-preview-row"><span class="ai-preview-label">名称</span><span class="ai-preview-val">${esc(b.name)}</span></div>
       <div class="ai-preview-row"><span class="ai-preview-label">类型</span><span class="ai-preview-val">${b.type==='expense'?'支出':'收入'}</span></div>
-      <div class="ai-preview-row"><span class="ai-preview-label">金额</span><span class="ai-preview-val">${fmtAmt(b.wallet,b.amt)}</span></div>
       <div class="ai-preview-row"><span class="ai-preview-label">分类</span><span class="ai-preview-val">${esc(b.desc||'其他')}</span></div>
-      <div class="ai-preview-row"><span class="ai-preview-label">账户</span><span class="ai-preview-val">${acc?esc(acc.name):'未知'}</span></div>
-      <div class="ai-preview-row"><span class="ai-preview-label">日期</span><span class="ai-preview-val">${fmtDate(localDateStr())}</span></div>
-    </div>`;
+      <div class="ai-preview-row"><span class="ai-preview-label">账户</span><span class="ai-preview-val">${acc?esc(acc.name):'已删除'}</span></div>
+    </div>
+    <div class="sub-confirm-edit"><div><label class="edit-label" for="subAmt">这次的金额（${acc?curSym(acc.currency):'¥'}）</label><input type="text" inputmode="decimal" id="subAmt" value="${Number(b.amt)}" oninput="sanitizeAmt(this)"></div><div><label class="edit-label" for="subDate">日期</label><input type="date" id="subDate" value="${early?localDateStr():rbYmd(o.due)}"></div></div>`;
   document.getElementById('subConfirmModal').style.display='flex';
 }
 function closeSubConfirm(e){if(!e||e.target===document.getElementById('subConfirmModal')){document.getElementById('subConfirmModal').style.display='none';subConfirmId=null}}
 function confirmSubCharge(){
-  const id=subConfirmId;
+  const id=subConfirmId,n=subConfirmN,amt=Math.round(parseFloat(document.getElementById('subAmt').value)*100)/100,date=document.getElementById('subDate').value||localDateStr();
+  if(!id)return;
+  if(!(amt>0)){showToast('请输入有效金额','err');return}
+  if(runRecurringBill(id,n,amt,date)===false)return;   /* 没记成就留在弹窗里 */
   document.getElementById('subConfirmModal').style.display='none';subConfirmId=null;
-  if(id)runRecurringBill(id);   /* 复用现有记账逻辑，扣款逻辑零改动 */
 }
 function openRecurringModal(){
   const set=(id,val)=>{
@@ -4120,19 +4176,24 @@ function saveRecurringBill(){
   if(!startDate){showToast('请选择首次扣款日期','err');return}
   if(!data.recurringBills)data.recurringBills=[];
   data.recurringBills.unshift({id:'rb_'+Date.now(), name, type, amt, desc, wallet, cycle, startDate, note, createdAt:new Date().toISOString(), lastRun:''});
+  data.recurringBills[0].doneN=initialDoneN(data.recurringBills[0]);   /* 首次日期填在过去的，之前那些期不追记 */
   debouncedSync();closeRecurringModal();renderRecurringManageList();renderRecurringDue();renderSubCards();showToast('✓ 周期账单已保存');
 }
-function runRecurringBill(id){
-  const b=(data.recurringBills||[]).find(x=>x.id===id);if(!b)return;
+/* 把第 n 期记进账本。这期已经了结过（连点、另一台设备刚记过）就不再记 */
+function runRecurringBill(id,n,amt,date){
+  const b=(data.recurringBills||[]).find(x=>x.id===id);if(!b)return false;
+  if(n!==settledN(b)+1){showToast('这期已经记过了','warn');renderSubCards();return true}
+  if(!getAccount(b.wallet)){showToast('这个账单的账户已经删除了，请删掉账单重新添加','err');return false}
   let actualWallet=b.wallet,redirected=false;
   if(b.type==='expense'){
-    const res=deductExpense(b.wallet,b.amt);if(!res.ok){showToast(res.msg,'err');return}
+    const res=deductExpense(b.wallet,amt);if(!res.ok){showToast(res.msg,'err');return false}
     actualWallet=res.actualWallet;redirected=res.redirected;
-  }else data.balances[b.wallet]=(data.balances[b.wallet]||0)+b.amt;
-  data.records.unshift({id:Date.now(),type:b.type,amt:b.amt,desc:b.desc,...subFor(b.type,b.desc,(b.note||'')+' '+b.name),wallet:actualWallet,date:localDateStr(),fx:fxForWallet(actualWallet),note:b.note||b.name,recurringId:b.id,recurringName:b.name,...(redirected?{redirected:true}:{})});
+  }else data.balances[b.wallet]=(data.balances[b.wallet]||0)+amt;
+  data.records.unshift({id:Date.now(),type:b.type,amt,desc:b.desc,...subFor(b.type,b.desc,(b.note||'')+' '+b.name),wallet:actualWallet,date,fx:fxForWallet(actualWallet),note:b.note||b.name,recurringId:b.id,recurringName:b.name,recurringN:n,...(redirected?{redirected:true}:{})});
   markJustAdded([data.records[0].id]);
-  b.lastRun=recurringRunKey(b);
-  debouncedSync();refreshAllUI();renderOverview();renderAddPage();renderRecurringDue();renderRecurringManageList();renderSubCards();showToast('✓ 已记录本期账单');
+  b.doneN=n;b.lastRun=recurringRunKey(b);   /* lastRun 留给还没更新的旧版页面看 */
+  debouncedSync();refreshAllUI();renderOverview();renderAddPage();renderRecurringDue();renderRecurringManageList();renderSubCards();showToast(`✓ 已记录「${b.name}」${fmtDate(rbYmd(dueAt(b,n)))} 这期`);
+  return true;
 }
 function deleteRecurringBill(id){
   const bills=data.recurringBills||[];const idx=bills.findIndex(b=>b.id===id);if(idx<0)return;
@@ -4150,7 +4211,7 @@ function renderRecurringManageList(){
   const el=document.getElementById('recurringList');if(!el)return;
   const list=data.recurringBills||[];
   if(!list.length){el.innerHTML='<div class="sc-row-inline"><span class="sc-inline-sub">暂未设置周期账单</span></div>';return}
-  el.innerHTML=list.map(b=>`<div class="acc-manage-row"><div class="acc-manage-info"><span class="acc-manage-name">${esc(b.name)}</span><span class="acc-manage-cur">${recurringCycleText(b)} · ${b.type==='expense'?'支出':'收入'} · ${fmt(b.amt)}</span></div><div class="acc-manage-btns"><button class="acc-manage-btn" onclick="runRecurringBill('${b.id}')">执行</button><button class="acc-manage-btn del" onclick="deleteRecurringBill('${b.id}')">删除</button></div></div>`).join('');
+  el.innerHTML=list.map(b=>`<div class="acc-manage-row"><div class="acc-manage-info"><span class="acc-manage-name">${esc(b.name)}</span><span class="acc-manage-cur">${recurringCycleText(b)} · ${b.type==='expense'?'支出':'收入'} · ${fmtAmt(b.wallet,b.amt)}</span></div><div class="acc-manage-btns"><button class="acc-manage-btn" data-rb-ok="${esc(b.id)}">记一笔</button><button class="acc-manage-btn del" onclick="deleteRecurringBill('${b.id}')">删除</button></div></div>`).join('');
 }
 
 /* ===== 分类预算 ===== */
